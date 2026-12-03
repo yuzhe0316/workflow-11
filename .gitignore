@@ -12,7 +12,16 @@ desktop.ini
 *.7z
 *.tmp
 *.bak
-
 # 原型本地设置（如自行添加）
 .env
 api_key.txt
+__pycache__/
+*.py[cod]
+.venv/
+.env.*
+!.env.example
+data/
+*.sqlite*
+*.db
+*.log
+.playwright/
