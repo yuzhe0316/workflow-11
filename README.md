@@ -84,9 +84,15 @@ python -m unittest discover -s tests -v
 
 ---
 
-## 仓库里还有
+## 仓库结构
 
-- `index.html` / `llm.html`：课堂作业 2 的编排器原型（纯前端，双击或开 Pages 即可运行）
-- `specs/`：两份设计规格样例，可导入原型
-- `docs/`：任务2 设计文档、展示讲稿、上一轮报告
-- `slides/`：答辩用 PPT
+| 路径 | 作用 |
+| --- | --- |
+| `app.py`、`workflow/`、`frontend/`、`tests/` | 工作台（Python）· 完整流程：讨论 → 方案 → 评价 → 需求 → 签收 → 编排 → 执行 |
+| `prototype-html/` | 编排器原型（纯前端）· 设计规格导入 → 拆任务 → 编排 → 可视化，点开即用 |
+| `docs/` | 任务2 设计文档、展示讲稿、上一轮报告、工作台设计说明 |
+| `slides/` | 答辩 PPT |
+| `index.html` | 仓库入口页（GitHub Pages 首页） |
+
+**本地跑工作台**：`python app.py` → 访问 `127.0.0.1:8765`；需要模型时设 `DEEPSEEK_API_KEY` 并加 `--provider deepseek`。
+**只想看原型**：打开 `prototype-html/index.html`，或访问 Pages 首页点“打开原型”。
