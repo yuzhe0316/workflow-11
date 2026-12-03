@@ -1,4 +1,4 @@
-﻿# 系统与编辑器
+# 系统与编辑器
 .DS_Store
 Thumbs.db
 desktop.ini
@@ -25,3 +25,9 @@ data/
 *.db
 *.log
 .playwright/
+
+# 本机模型密钥（网页「模型设置」保存的位置在用户目录，
+# 这里再挡一层，防止有人把密钥拷到仓库里）
+*deepseek-key*
+*api-key*
+secrets/

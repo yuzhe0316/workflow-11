@@ -108,6 +108,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._dispatch("POST")
 
+    def do_DELETE(self):
+        self._dispatch("DELETE")
+
     def _dispatch(self, method):
         try:
             self._verify_local_request(method)
@@ -137,7 +140,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             raise ApiError(403, "local_host_required", "请从本机地址打开工作台。")
         origin = self.headers.get("Origin")
         # 契约 §4：允许显式声明身份的请求来源仍是同源页面；其它来源只读。
-        if method == "POST" and origin and origin != f"http://{host}":
+        if method in ("POST", "DELETE") and origin and origin != f"http://{host}":
             raise ApiError(403, "origin_rejected", "此操作需要从工作台页面发起。")
 
     def _actor(self, data=None):
@@ -159,6 +162,29 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return 200, {"status": "ok", **self.server.info}
         if method == "GET" and path == "/api/info":
             return 200, self.server.info
+        if path == "/api/settings/key":
+            # 网页里填 DeepSeek 密钥：只返回状态，绝不回显密钥本身。
+            from workflow import provider as provider_lib
+
+            if method == "GET":
+                return 200, provider_lib.key_status()
+            data = self._read_body()
+            key = data.get("key", "")
+            if not isinstance(key, str):
+                raise ApiError(400, "invalid_field", "密钥格式无效。")
+            key = key.strip()
+            if key and not all(33 <= ord(ch) <= 126 and not ch.isspace() for ch in key):
+                raise ApiError(400, "invalid_key", "密钥只能包含可见 ASCII 字符，不能有空格。")
+            provider_lib.save_key(key)
+            if key:
+                # 填完立刻切到真实模型，不用重启。
+                self.server.engine.provider = provider_lib.DeepSeekProvider(api_key=key)
+                self.server.info = {"provider": "deepseek", "model_tiers": provider_lib.DeepSeekProvider(api_key=key).model_tiers}
+            else:
+                self.server.engine.provider = provider_lib.DemoProvider()
+                self.server.info = {"provider": "demo", "model_tiers": provider_lib.DemoProvider.model_tiers}
+            LOGGER.info("provider switched to %s", self.server.info["provider"])
+            return 200, {**provider_lib.key_status(), "provider": self.server.info["provider"]}
         if method == "GET" and path == "/api/workflows":
             # 作业三「可定制」：前端用它渲染流程选择器。
             from workflow import workflows
@@ -193,12 +219,21 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             raise ApiError(404, "not_found", "找不到该运行。")
         if method == "GET" and len(parts) == 3:
             return 200, engine.get_run(run_id)
+        if method == "DELETE" and len(parts) == 3:
+            return 200, engine.delete_run(run_id)
         if method == "GET" and len(parts) == 4 and parts[3] == "report.docx":
             # 团队版能力：从一份运行快照生成只读 Word 报告。
             from workflow.report import word_report
 
             sequence = self._query_int(query, "seq", minimum=1) if "seq" in query else None
             return 200, word_report(engine.get_run(run_id, at=sequence))
+        if method == "GET" and len(parts) == 4 and parts[3] == "implementation":
+            # 简洁版实施报告：给看结果的人，不是给看流程的人。
+            from workflow.implementation_report import report_markdown
+
+            snapshot = engine.get_run(run_id)
+            return 200, {"markdown": report_markdown(snapshot),
+                         "format": "markdown", "run_id": run_id}
         if method == "GET" and len(parts) == 4 and parts[3] in {"history", "replay"}:
             return 200, engine.get_run(run_id, at=self._query_int(query, "seq", minimum=1))
         if method == "GET" and len(parts) == 4 and parts[3] == "workflow":
@@ -366,7 +401,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             "/index.html": ("index.html", "text/html; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-            # app.js 是 ES module，首行 import insights.js；漏了这条会让整页白屏。
+            # app.js 是 ES module，第 1 行就 import 这个文件；漏了它整页白屏。
             "/insights.js": ("insights.js", "text/javascript; charset=utf-8"),
             "/mark.svg": ("mark.svg", "image/svg+xml"),
         }
@@ -408,14 +443,36 @@ def main():
     parser = argparse.ArgumentParser(description="启动第11组多智能体软件工程工作台。")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", type=Path, default=ROOT / "data" / "workflow.sqlite3")
-    parser.add_argument("--provider", choices=("demo", "deepseek"), default="demo")
+    # auto = 有已保存的密钥就用真实模型，没有就退回演示模式（不联网、不花钱）。
+    parser.add_argument("--provider", choices=("auto", "demo", "deepseek"), default="auto")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     with_key = args.provider == "deepseek"
-    if with_key and not os.environ.get("DEEPSEEK_API_KEY", "").strip():
-        parser.error("DeepSeek 模式需要在当前进程环境中配置 DEEPSEEK_API_KEY。")
-    provider = DeepSeekProvider() if with_key else DemoProvider()
+    env_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if args.provider == "auto":
+        # 网页里填过的密钥存在本机文件里，重启后应当继续生效。
+        # 注意：只有这里（工作台启动）才读文件，make_provider() 保持纯函数。
+        from workflow.provider import _read_saved_key
+
+        if env_key or _read_saved_key():
+            try:
+                provider = DeepSeekProvider(allow_saved=True)
+            except Exception as error:  # 密钥坏了也不该让工作台起不来
+                print(f"密钥不可用（{error}），改用演示模式。", flush=True)
+                provider = DemoProvider()
+        else:
+            provider = DemoProvider()
+    elif with_key:
+        if not env_key:
+            from workflow.provider import _read_saved_key
+
+            if not _read_saved_key():
+                parser.error("DeepSeek 模式需要在当前进程环境中配置 DEEPSEEK_API_KEY，"
+                             "或在工作台页面的「模型设置」里填写密钥。")
+        provider = DeepSeekProvider(allow_saved=True)
+    else:
+        provider = DemoProvider()
     model_tiers = getattr(provider, "model_tiers", {})
     args.db.parent.mkdir(parents=True, exist_ok=True)
     # 数据库文件为 0 字节（被清理/中断留下）会让每次请求都 OperationalError。
@@ -430,7 +487,9 @@ def main():
             db_path = db_path.with_name(f"{db_path.stem}-{int(time.time())}{db_path.suffix}")
             print(f"空数据库无法移动，改用 {db_path.name}。", flush=True)
     engine = WorkflowEngine(RunStore(db_path), provider)
-    with WorkbenchServer(args.port, engine, args.provider, model_tiers) as server:
+    # 界面上要显示的是"实际在用哪种模型"，不是启动参数名。
+    provider_name = getattr(provider, "mode", "demo")
+    with WorkbenchServer(args.port, engine, provider_name, model_tiers) as server:
         print(f"工作台 http://127.0.0.1:{server.server_port}  |  模型模式 {args.provider}", flush=True)
         try:
             server.serve_forever()

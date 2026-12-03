@@ -242,6 +242,26 @@ class RunStore:
             rows = conn.execute("SELECT snapshot FROM runs ORDER BY updated_at DESC, id DESC")
             return [json.loads(row[0]) for row in rows]
 
+    def delete_run(self, run_id):
+        """彻底删掉一次运行：主记录、事件、检查点、增量、命令回执。
+
+        只删这一条，不碰别的运行。找不到时返回 False（不抛异常）。
+        """
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone()
+            if row is None:
+                return False
+            for table in ("events", "commands", "checkpoints", "delta",
+                          "command_receipts", "event_gaps"):
+                try:
+                    conn.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))
+                except sqlite3.OperationalError:
+                    # 老库可能没有这张表；缺表不等于删除失败。
+                    continue
+            conn.execute("DELETE FROM runs WHERE id=?", (run_id,))
+        return True
+
     def get(self, run_id, at=None):
         """当前快照（`at=None`）或历史版本（`at=k`）。
 

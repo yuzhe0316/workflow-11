@@ -7,7 +7,8 @@ const phases = [
 ];
 
 const views = {
-  workflow: '工作流', discussion: '群体讨论', trace: '运行记录', delivery: '需求与交付',
+  workflow: '工作流', discussion: '群体讨论', trace: '运行记录',
+  report: '实施报告', delivery: '需求与交付',
 };
 
 const statusLabels = {
@@ -48,6 +49,7 @@ const state = {
   info: null, runs: [], run: null, replay: null, selectedEvent: null, eventFilter: 'all',
   traceStage: 'all', traceQuery: '', traceLimit: 30, seat: 'product', discussionRound: null,
   view: 'workflow', busy: false, loaded: false, error: '', action: null, actionVersion: null, toastTimer: null,
+  report: null, reportError: '',
 };
 const backgroundActions = new Set(['run_auto', 'run_guided', 'resume_automation']);
 
@@ -149,6 +151,11 @@ function switchView(name) {
   state.view = name;
   if (window.location.hash !== `#${name}`) window.history.replaceState(null, '', `#${name}`);
   render();
+  // 切到实施报告时自动生成一次，省得再点按钮——报告是只读的，多算一次没副作用。
+  if (name === 'report' && !state.report && !state.busy) {
+    const current = state.replay?.run || state.run;
+    if (current) loadReport(current.id);
+  }
   root.focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -205,8 +212,14 @@ function showProvider() {
   const provider = state.info?.provider;
   const name = typeof provider === 'string' ? provider : provider?.name || provider?.id;
   label.classList.toggle('offline', !name && state.loaded);
-  const text = /mock|simulat|demo/i.test(name || '') ? '模拟模式' : name ? name : state.loaded ? '服务未连接' : '连接中';
+  // 界面上说人话：用户不关心 provider 叫什么，只关心"是真的还是在演"。
+  let text;
+  if (/mock|simulat|demo/i.test(name || '')) text = '演示模式';
+  else if (/deepseek|real|live|api/i.test(name || '')) text = '真实模型';
+  else if (name) text = name;
+  else text = state.loaded ? '服务未连接' : '连接中';
   label.innerHTML = `<i aria-hidden="true"></i>${escape(text)}`;
+  label.title = name ? `模型来源：${name}` : '';
 }
 
 function renderSide() {
@@ -221,9 +234,13 @@ function renderSide() {
     const current = run.id === state.run?.id;
     const running = run.automatic_active || run.status === 'running';
     const tone = statusTone(run.status);
-    return `<button class="run-entry" data-run="${escape(run.id)}" aria-current="${current}" title="${escape(run.title || run.id)}" ${state.busy ? 'disabled' : ''}>`
+    // 每一项带一个删除按钮：hover 时出现，不挤占标题空间。
+    return `<div class="run-item" data-current="${current}">`
+      + `<button class="run-entry" data-run="${escape(run.id)}" aria-current="${current}" title="${escape(run.title || run.id)}" ${state.busy ? 'disabled' : ''}>`
       + `<span class="entry-dot ${running ? 'entry-active' : tone === 'good' ? 'completed' : tone === 'warn' ? 'waiting_human' : tone === 'bad' ? 'failed' : ''}" aria-hidden="true"></span>`
-      + `<span class="entry-title">${escape(run.title || run.id)}</span>${running ? '<small class="entry-live">执行中</small>' : ''}</button>`;
+      + `<span class="entry-title">${escape(run.title || run.id)}</span>${running ? '<small class="entry-live">执行中</small>' : ''}</button>`
+      + `<button type="button" class="run-delete" data-delete-run="${escape(run.id)}" data-delete-title="${escape(run.title || run.id)}" title="删除这次运行" aria-label="删除 ${escape(run.title || run.id)}" ${state.busy ? 'disabled' : ''}>×</button>`
+      + `</div>`;
   }).join('') : `<p class="sidebar-empty">${query ? '没有匹配的运行' : state.loaded ? '暂无运行' : '正在读取运行记录'}</p>`;
   if (focusedRun) runList.querySelector(`[data-run="${CSS.escape(focusedRun)}"]`)?.focus({preventScroll:true});
   document.querySelector('#breadcrumb').textContent = views[state.view];
@@ -611,6 +628,135 @@ function feasibilityPanel(report, origin) {
     + `<details class="artifact" open><summary>试做时需要验证</summary>${bullets([...new Set([...array(report.validation), ...array(report.pending)])])}</details>`, outcome);
 }
 
+/**
+ * 模拟模式提示条。演示模式下"编码/测试/评审"都是模板产物，
+ * 不写清楚会让人以为真的生成了代码。
+ */
+function simulationNotice() {
+  const provider = state.info?.provider;
+  const isDemo = !provider || /demo|mock|simulat/i.test(String(provider));
+  if (!isDemo) return '';
+  return `<aside class="sim-notice" role="note">
+    <strong>演示模式</strong>
+    <span>当前未配置真实模型，任务分解、提案与评价由<em>本地模板</em>生成；
+    编码/测试/评审为<em>模拟产物</em>，不会在磁盘上生成代码。
+    到「模型设置」填入密钥后即可真实生成。</span>
+  </aside>`;
+}
+
+/**
+ * 实施报告视图：把这次运行「要做什么、拆成什么、怎么做、多少活、验了什么」讲清楚。
+ * 给看结果的人，不是给看流程的人——流程细节在「运行记录」里。
+ */
+function runReport(run) {
+  const report = state.report;
+  const head = `<div class="action-row">
+    <button type="button" class="button button-small" data-load-report="${escape(run.id)}"
+            ${state.busy ? 'disabled' : ''}>${report ? '刷新报告' : '生成实施报告'}</button>
+    ${report ? `<button type="button" class="button button-small button-secondary"
+            data-copy-report="${escape(run.id)}">复制 Markdown</button>` : ''}
+    <a class="text-button" href="${apiRun(run.id)}/report.docx" download>下载过程报告 (.docx)</a>
+  </div>`;
+
+  if (state.reportError) {
+    return runTitle(run, '实施报告') + simulationNotice()
+      + panel('实施报告', head + `<p class="muted-text">${escape(state.reportError)}</p>`);
+  }
+  if (!report) {
+    return runTitle(run, '实施报告') + simulationNotice()
+      + panel('实施报告', head + blank('点「生成实施报告」，从这次运行里整理出实施要点。'));
+  }
+
+  return runTitle(run, '实施报告') + simulationNotice()
+    + `<div class="run-grid"><div class="stack">${panel('实施报告', head,
+        badge(`${report.markdown.length} 字`, 'info'))}
+      <article class="report-body">${renderMarkdown(report.markdown)}</article>
+      </div><aside class="stack">${panel('怎么读这份报告', `<ul class="body-list">
+        <li><strong>一、要做什么</strong><p class="muted-text">拆出来的功能清单；没有功能时说明原因</p></li>
+        <li><strong>二、要注意什么</strong><p class="muted-text">风险与待验证的假设</p></li>
+        <li><strong>三、大概要多久</strong><p class="muted-text">功能数、任务数、人工确认次数</p></li>
+        <li><strong>四、怎么算做完</strong><p class="muted-text">验收通过率与阻塞项</p></li>
+      </ul>`)}
+      ${panel('这份报告不写什么', `<p class="muted-text">
+        不写谁在第几轮说了什么、门禁怎么判的——那些在「运行记录」里。
+        这里只回答四个问题：做什么、防什么、多久、怎么验收。
+      </p>`)}</aside></div>`;
+}
+
+/** 极简 Markdown 渲染：只支持标题、列表、表格、加粗、段落——够用且不引第三方库。 */
+function renderMarkdown(text) {
+  const lines = String(text || '').split('\n');
+  const out = [];
+  let table = null;
+  const flushTable = () => {
+    if (!table) return;
+    const [head, ...rows] = table;
+    out.push('<table class="report-table"><thead><tr>'
+      + head.map(cell => `<th>${inlineMd(cell)}</th>`).join('') + '</tr></thead><tbody>'
+      + rows.map(row => '<tr>' + row.map(cell => `<td>${inlineMd(cell)}</td>`).join('') + '</tr>').join('')
+      + '</tbody></table>');
+    table = null;
+  };
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (/^\|/.test(line)) {
+      const cells = line.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+      if (cells.every(c => /^-{2,}$/.test(c) || c === '')) continue;
+      (table = table || []).push(cells);
+      continue;
+    }
+    flushTable();
+    if (!line.trim()) continue;
+    if (line.startsWith('# ')) out.push(`<h1>${escape(line.slice(2))}</h1>`);
+    else if (line.startsWith('## ')) out.push(`<h2>${escape(line.slice(3))}</h2>`);
+    else if (line.startsWith('- ')) out.push(`<li>${inlineMd(line.slice(2))}</li>`);
+    else out.push(`<p>${inlineMd(line)}</p>`);
+  }
+  flushTable();
+  return out.join('').replace(/(<li>.*?<\/li>)+/gs, m => `<ul>${m}</ul>`);
+}
+
+function inlineMd(text) {
+  return escape(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+}
+
+function copyReport() {
+  if (!state.report) return;
+  const text = state.report.markdown;
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text)
+      .then(() => toast('已复制到剪贴板'))
+      .catch(() => fallbackCopy(text));
+  } else {
+    fallbackCopy(text);
+  }
+}
+
+function fallbackCopy(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  document.body.appendChild(area);
+  area.select();
+  try { document.execCommand('copy'); toast('已复制到剪贴板'); }
+  catch { toast('复制失败，请手动选择文本'); }
+  area.remove();
+}
+
+async function loadReport(runId) {
+  state.busy = true;
+  state.reportError = '';
+  render();
+  try {
+    state.report = await api(`/api/runs/${encodeURIComponent(runId)}/implementation`);
+  } catch (error) {
+    state.report = null;
+    state.reportError = `生成失败：${error.message}`;
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
 function runDelivery(run) {
   const artifacts = [...array(run.artifacts)].reverse();
   const isImplementation = item => /^DEV-/.test(item.node || '');
@@ -644,7 +790,8 @@ function render() {
     return;
   }
   const historic = state.replay ? `<div class="historic-banner"><span>只读回放 · 事件 #${escape(state.replay.seq)} · 快照 v${escape(run.version)}</span><button class="button button-secondary button-small" data-exit-replay type="button">回到当前运行</button></div>` : '';
-  const page = ({ workflow: runOverview, discussion: runDiscussion, trace: runTrace, delivery: runDelivery })[state.view];
+  const page = ({ workflow: runOverview, discussion: runDiscussion, trace: runTrace,
+                  report: runReport, delivery: runDelivery })[state.view];
   const key = `${run.id}:${state.view}:${state.replay?.seq || 'live'}`;
   const foldKey = el => el.dataset.fold || el.querySelector(':scope > summary')?.textContent;
   const saved = key === canvasKey ? new Map([...root.querySelectorAll('details:not(.raw-record)')].map(el => [foldKey(el), el.open])) : new Map();
@@ -686,6 +833,10 @@ async function load() {
   } else state.error = responses[1].reason.message;
   state.loaded = true;
   render();
+  // 直接用 #report 打开时也自动生成，避免只看到"点按钮"的空页。
+  if (state.view === 'report' && !state.report && state.run) {
+    loadReport(state.run.id);
+  }
 }
 
 async function selectRun(id) {
@@ -697,6 +848,8 @@ async function selectRun(id) {
     if (selection !== runSelection || state.busy) return;
     syncRun(run);
     state.replay = null;
+    state.report = null;      // 换运行必须清掉上一份报告，否则会看到别人的
+    state.reportError = '';
     state.selectedEvent = null;
     state.eventFilter = 'all';
     switchView('workflow');
@@ -888,11 +1041,100 @@ navigation.addEventListener('click', event => {
 });
 window.addEventListener('hashchange', () => switchView(readView()));
 runList.addEventListener('click', event => {
+  const remove = event.target.closest('[data-delete-run]');
+  if (remove) {
+    event.stopPropagation();
+    deleteRun(remove.dataset.deleteRun, remove.dataset.deleteTitle);
+    return;
+  }
   const button = event.target.closest('[data-run]');
   if (button) selectRun(button.dataset.run);
 });
+
+async function deleteRun(runId, title) {
+  if (state.busy) return;
+  // 删除不可恢复，问一次。
+  if (!window.confirm(`删除「${title || runId}」？\n\n这次运行的全部记录（事件、产物、门禁）都会一起删掉，不能恢复。`)) {
+    return;
+  }
+  state.busy = true;
+  render();
+  try {
+    await api(`/api/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' });
+    state.runs = state.runs.filter(item => item.id !== runId);
+    if (state.run?.id === runId) {
+      state.run = null;
+      state.report = null;
+      const next = state.runs[0];
+      if (next) await selectRun(next.id);
+    }
+    toast('已删除');
+  } catch (error) {
+    toast(`删除失败：${error.message}`);
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
 document.querySelector('#top-create').addEventListener('click', showNewRun);
 document.querySelector('#sidebar-create').addEventListener('click', showNewRun);
+
+/* ---------- 模型设置：网页里填 DeepSeek 密钥 ---------- */
+
+async function openKeyDialog() {
+  const dialog = document.querySelector('#key-dialog');
+  const status = document.querySelector('#key-status');
+  const input = document.querySelector('#key-input');
+  input.value = '';
+  status.textContent = '正在读取…';
+  dialog.showModal();
+  try {
+    const info = await api('/api/settings/key');
+    renderKeyStatus(info);
+  } catch (error) {
+    status.textContent = `读取失败：${error.message}`;
+  }
+}
+
+function renderKeyStatus(info) {
+  const status = document.querySelector('#key-status');
+  const parts = [];
+  if (info.configured) {
+    parts.push(`<strong>已配置</strong>（${info.source === 'environment' ? '环境变量' : '本机文件'}，长度 ${info.length}）`);
+    if (info.masked) parts.push(`<code>${escape(info.masked)}</code>`);
+  } else {
+    parts.push('<strong>未配置</strong>：现在用的是演示模式，内容为模板生成。');
+  }
+  status.innerHTML = parts.join(' ');
+}
+
+document.querySelector('#open-key').addEventListener('click', openKeyDialog);
+
+document.querySelector('#key-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const input = document.querySelector('#key-input');
+  const button = form.querySelector('[type=submit]');
+  button.disabled = true;
+  button.textContent = '保存中…';
+  try {
+    const info = await api('/api/settings/key', {
+      method: 'POST',
+      body: JSON.stringify({ key: input.value.trim() }),
+    });
+    renderKeyStatus(info);
+    input.value = '';
+    if (state.info) state.info.provider = info.provider;
+    showProvider();
+    toast(info.provider === 'deepseek' ? '已切换到 DeepSeek，新建运行将真实生成'
+                                        : '已清除密钥，回到演示模式');
+  } catch (error) {
+    formError(form, error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = '保存并启用';
+  }
+});
 for (const button of document.querySelectorAll('[data-dialog-close]')) {
   button.addEventListener('click', () => { if (!state.busy) button.closest('dialog').close(); });
 }
@@ -964,6 +1206,9 @@ root.addEventListener('click', event => {
   }
   if (button.hasAttribute('data-more-events')) { state.traceLimit += 30; render(); }
   if (button.hasAttribute('data-export-report') && run) downloadReport(run);
+  // 实施报告
+  if (button.dataset.loadReport) { loadReport(button.dataset.loadReport); return; }
+  if (button.dataset.copyReport) { copyReport(); return; }
   if (button.dataset.requirement && run) showRequirement(run,button.dataset.baseline,button.dataset.requirement);
   if (button.dataset.showArtifact) {
     const target = root.querySelector(`[data-artifact-id="${CSS.escape(button.dataset.showArtifact)}"]`);
@@ -982,8 +1227,6 @@ root.addEventListener('click', event => {
   if (button.dataset.filter) { state.eventFilter = button.dataset.filter; state.selectedEvent = null; state.traceLimit = 30; render(); }
   if (button.dataset.event) { state.selectedEvent = button.dataset.event; render(); }
 });
-
-load();
 
 /* ---------- 整合自可观测性版：三块可视化 ---------- */
 function taskGraph(run) {
@@ -1130,3 +1373,4 @@ function executionTimeline(run) {
     + `<div class="timeline-scroll"><ol class="timeline">${items}</ol></div></section>`;
 }
 
+load();
