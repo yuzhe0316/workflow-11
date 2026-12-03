@@ -224,6 +224,23 @@ class WorkflowEngine:
                      "pause_requested": self._automation_key(state) in self._pause_requests}
                     for state in states]
 
+    def delete_run(self, run_id):
+        """删掉一次运行。正在后台自动推进的不许删，避免和后台线程打架。"""
+        if not isinstance(run_id, str) or not run_id:
+            raise WorkflowError("没有找到运行。", 404, "not_found")
+        with self._lock(run_id):
+            state = self.store.get(run_id)
+            if state is None:
+                raise WorkflowError("没有找到运行。", 404, "not_found")
+            if state.get("automatic_active"):
+                raise WorkflowError("这次运行正在后台推进，先暂停再删除。", 409, "automation_active")
+            removed = self.store.delete_run(run_id)
+        if not removed:
+            raise WorkflowError("没有找到运行。", 404, "not_found")
+        with self._automation_guard:
+            self._pause_requests = {item for item in self._pause_requests if item[0] != run_id}
+        return {"deleted": run_id}
+
     def create_run(self, title, idea, input_mode="own"):
         if input_mode not in ("own", "assisted"):
             raise WorkflowError("请选择需求输入方式。", code="invalid_run")

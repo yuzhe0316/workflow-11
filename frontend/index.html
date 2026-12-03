@@ -22,6 +22,7 @@
           <button type="button" data-view="workflow" aria-current="page"><span class="nav-icon" aria-hidden="true">↳</span><span>工作流</span></button>
           <button type="button" data-view="discussion"><span class="nav-icon" aria-hidden="true">◎</span><span>群体讨论</span></button>
           <button type="button" data-view="trace"><span class="nav-icon" aria-hidden="true">≋</span><span>运行记录</span></button>
+          <button type="button" data-view="report"><span class="nav-icon" aria-hidden="true">▤</span><span>实施报告</span></button>
           <button type="button" data-view="delivery"><span class="nav-icon" aria-hidden="true">◇</span><span>需求与交付</span></button>
         </nav>
         <section class="run-navigation" aria-labelledby="recent-runs-title">
@@ -37,6 +38,7 @@
         <div class="breadcrumb-path"><span class="breadcrumb-parent">合流工作台</span><span id="breadcrumb">工作流</span></div>
         <div class="top-actions">
           <span class="provider" id="provider-label"><i aria-hidden="true"></i>连接中</span>
+          <button type="button" class="button button-small button-secondary" id="open-key">模型设置</button>
           <button type="button" class="button button-small" id="top-create"><span aria-hidden="true">＋</span> 新建运行</button>
         </div>
       </header>
@@ -44,6 +46,28 @@
       <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
     </div>
   </div>
+  <dialog id="key-dialog" class="dialog" aria-labelledby="key-title">
+    <form id="key-form">
+      <header class="dialog-header">
+        <div><h2 id="key-title">模型设置</h2><p>填入 DeepSeek 密钥后，工作台会用它真实生成内容。</p></div>
+        <button type="button" class="close-button" data-dialog-close aria-label="关闭">×</button>
+      </header>
+      <div id="key-status" class="key-status">正在读取…</div>
+      <label>
+        密钥 <span>只保存在本机，不会显示给其他人</span>
+        <input type="password" name="key" id="key-input" autocomplete="off" spellcheck="false"
+               placeholder="sk-...（留空并保存 = 清除）">
+      </label>
+      <p class="muted-text">
+        保存后立即生效，不用重启。清除后回到演示模式（不联网、不花钱）。
+      </p>
+      <p class="form-error" data-form-error role="alert" hidden></p>
+      <footer class="dialog-actions">
+        <button type="button" class="button button-secondary" data-dialog-close>取消</button>
+        <button type="submit" class="button">保存并启用</button>
+      </footer>
+    </form>
+  </dialog>
   <dialog id="new-run" class="dialog" aria-labelledby="dialog-title">
     <form id="new-run-form">
       <header class="dialog-header"><div><h2 id="dialog-title">新建工作流</h2><p>从一条想法或需求开始。</p></div><button type="button" class="close-button" data-dialog-close aria-label="关闭">×</button></header>

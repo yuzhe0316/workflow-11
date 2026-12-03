@@ -3,12 +3,57 @@
 import json
 import os
 import time
+from pathlib import Path
 from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 ENDPOINT = "https://api.deepseek.com/chat/completions"
+
+# 网页里填的密钥存在本机这个文件里，下次启动自动读取。
+# 放在用户目录而不是仓库内，避免误提交；不写进任何日志或事件。
+KEY_FILE = Path.home() / ".dsh" / "workflow-11-deepseek-key"
+
+
+def key_file_path() -> Path:
+    return KEY_FILE
+
+
+def _read_saved_key() -> str:
+    try:
+        value = KEY_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return value if value and all(33 <= ord(ch) <= 126 and not ch.isspace() for ch in value) else ""
+
+
+def save_key(value: str) -> None:
+    """保存密钥到本机文件；空字符串表示清除。"""
+    value = (value or "").strip()
+    if not value:
+        KEY_FILE.unlink(missing_ok=True)
+        return
+    KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    KEY_FILE.write_text(value, encoding="utf-8")
+    try:
+        os.chmod(KEY_FILE, 0o600)
+    except OSError:
+        pass
+
+
+def key_status() -> dict:
+    """给界面看的密钥状态：只暴露是否存在、来源、长度，绝不回显密钥本身。"""
+    from_env = bool(os.environ.get("DEEPSEEK_API_KEY", "").strip())
+    saved = _read_saved_key()
+    key = os.environ.get("DEEPSEEK_API_KEY", "").strip() or saved
+    return {
+        "configured": bool(key),
+        "source": "environment" if from_env else ("file" if saved else "none"),
+        "length": len(key),
+        "masked": (key[:3] + "…" + key[-2:]) if len(key) > 8 else "",
+        "file": str(KEY_FILE),
+    }
 MAX_INPUT_BYTES = 48_000
 MAX_RESPONSE_BYTES = 256_000
 PRICE_PER_MILLION = {
@@ -219,12 +264,20 @@ def _http_failure(status: int) -> ProviderError:
 class DeepSeekProvider:
     mode = "deepseek"
 
-    def __init__(self, *, timeout: float = 45):
-        self._api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-        if not self._api_key:
-            raise ProviderError("请在本机环境变量 DEEPSEEK_API_KEY 中配置 DeepSeek 密钥。")
-        if any(character.isspace() or ord(character) < 33 or ord(character) > 126 for character in self._api_key):
-            raise ProviderError("本机 DEEPSEEK_API_KEY 格式无效。")
+    def __init__(self, *, timeout: float = 45, api_key: str | None = None,
+                 allow_saved: bool = False):
+        # 密钥来源优先级：显式传入（网页里填的）> 环境变量 > 本地密钥文件。
+        # 默认不读文件：make_provider() 必须保持纯函数语义，
+        # 否则"环境变量为空就该报错"这条安全约定会被悄悄绕过。
+        # 只有工作台启动时（allow_saved=True）才额外认本机保存的密钥。
+        key = (api_key or "").strip() or os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not key and allow_saved:
+            key = _read_saved_key()
+        if not key:
+            raise ProviderError("还没有配置 DeepSeek 密钥，请在工作台页面右上角填写。")
+        if any(character.isspace() or ord(character) < 33 or ord(character) > 126 for character in key):
+            raise ProviderError("密钥格式无效：只能包含可见的 ASCII 字符，不能有空格。")
+        self._api_key = key
         self.fast_model = os.environ.get("DEEPSEEK_FAST_MODEL", "").strip() or "deepseek-flash"
         self.reasoning_model = os.environ.get("DEEPSEEK_REASONING_MODEL", "").strip() or "deepseek-v4-pro"
         self.model_tiers = {"economy": self.fast_model, "balanced": self.fast_model, "strong": self.reasoning_model}
@@ -326,10 +379,29 @@ def _demo_brief(goal: str, payload: dict) -> dict:
     raw_constraints = payload.get("constraints", [])
     constraints = raw_constraints.splitlines() if isinstance(raw_constraints, str) else raw_constraints
     constraints = [line.strip()[:150] for line in constraints if isinstance(line, str) and line.strip()] if isinstance(constraints, list) else []
+    # 规格里通常带「范围：」「约束：」「验收：」这些字段，这里把它们拆出来，
+    # 别把整段原文塞进 goals —— 报告里会变成一条读不下去的长句。
+    spec = str(payload.get("idea") or "")
+    scope_line = ""
+    spec_constraints = []
+    for line in spec.splitlines():
+        stripped = line.strip()
+        bare = stripped.lstrip("-•*· ")
+        if bare.startswith(("范围", "功能范围")):
+            scope_line = bare.split("：", 1)[-1].split(":", 1)[-1].strip()
+        elif bare.startswith("约束"):
+            value = bare.split("：", 1)[-1].split(":", 1)[-1].strip()
+            if value:
+                spec_constraints = [part.strip() for part in value.replace("；", ";").split(";") if part.strip()]
+    goals = []
+    if scope_line:
+        goals.append(f"交付范围：{scope_line[:120]}")
+    goals.append("形成可逐项验收的需求规格")
+    merged_constraints = (constraints + spec_constraints)[:8]
     return {
         "summary": goal,
-        "goals": [f"明确“{goal}”的核心范围与交付成果", "形成可逐项验收的需求规格"],
-        "constraints": constraints[:8],
+        "goals": goals,
+        "constraints": merged_constraints,
         "assumptions": ["资源可用性和初始优先级需要由主持人确认"],
         "tasks": [
             {"id": "W01", "title": "界定目标、用户与范围", "role": "product", "difficulty": "low", "depends_on": []},
