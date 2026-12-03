@@ -39,6 +39,90 @@ NODE_LABELS = {
 }
 MAX_ROUNDS = 3
 MIN_SUPPORT = 3
+
+RULE_VERSION = "gates-2026.12.02"
+
+
+def _slug(label):
+    """把中文判据标签转成稳定的 check id 后缀。"""
+    cleaned = "".join(ch for ch in str(label) if ch.isalnum() or "\u4e00" <= ch <= "\u9fff")
+    return cleaned[:18] or "check"
+
+
+def _evidence_for(state, gate_id, label, passed):
+    """给团队判据补「实际数字」型证据，而不是「=通过」这种自证。"""
+    verdict = "通过" if passed else "未通过"
+    try:
+        if gate_id == "G5":
+            decision = next((d for d in reversed(state.get("decisions") or [])
+                             if d.get("node") in ("N15", "DEV-A")), None)
+            if decision:
+                return (f"decision={decision.get('id')} action={decision.get('action')} "
+                        f"actor={decision.get('actor')} scope={decision.get('scope', '—')} → {verdict}")
+            waits = state.get("waiting") or {}
+            return f"node={state.get('node')} 待办={waits.get('id', '无')} → {verdict}"
+        if "提案" in label:
+            return (f"proposals={len(state.get('proposals') or [])} "
+                    f"release={state.get('proposal_release')} 要求≥{MIN_SUPPORT} 席 → {verdict}")
+        if "议题" in label or "目标明确" in label:
+            brief = next((a for a in reversed(state.get("artifacts") or [])
+                          if a.get("kind") in ("brief", "brief_baseline")), None)
+            if brief:
+                content = brief.get("content") or {}
+                summary = content.get("summary") or ""
+                return (f"brief={brief.get('id')} summary={len(summary)}字 "
+                        f"goals={len(content.get('goals') or [])} → {verdict}")
+        if "约束" in label or "任务依赖" in label:
+            brief = next((a for a in reversed(state.get("artifacts") or [])
+                          if a.get("kind") in ("brief", "brief_baseline")), None)
+            if brief:
+                content = brief.get("content") or {}
+                tasks = content.get("tasks") or []
+                edges = sum(len(item.get("depends_on") or []) for item in tasks)
+                return (f"constraints={len(content.get('constraints') or [])} "
+                        f"assumptions={len(content.get('assumptions') or [])} "
+                        f"tasks={len(tasks)} edges={edges} → {verdict}")
+        if "候选方向" in label:
+            return f"candidates={len(state.get('candidates') or [])} 要求≥2 → {verdict}"
+        if "阻塞异议" in label:
+            blocking = [o for o in state.get("objections") or []
+                        if o.get("status") == "open" and o.get("blocking")]
+            ids = "、".join(o["id"] for o in blocking) or "无"
+            return f"open_blocking={len(blocking)}（{ids}） → {verdict}"
+        if "赞同" in label:
+            stances = {s["role"]: s["stance"] for s in state.get("stances") or []
+                       if s.get("round") == state.get("round")}
+            support = sum(1 for v in stances.values() if v == "support")
+            conditional = sum(1 for v in stances.values() if v == "conditional")
+            return (f"support={support} conditional={conditional} "
+                    f"eligible={support + conditional}/{len(SEATS)} 要求≥{MIN_SUPPORT} → {verdict}")
+        if "同意推进" in label:
+            return f"第 {state.get('round')} 轮表态完成，异议与硬约束已核对 → {verdict}"
+        if "风险" in label:
+            plan = next((a for a in reversed(state.get("artifacts") or [])
+                         if a.get("kind") == "plan"), None)
+            if plan:
+                content = plan.get("content") or {}
+                return (f"risks={len(content.get('risks') or [])} "
+                        f"validation={len(content.get('validation') or [])} → {verdict}")
+        if "需求" in label:
+            spec = next((a for a in reversed(state.get("artifacts") or [])
+                         if a.get("kind") == "specification"), None)
+            if spec:
+                rows = (spec.get("content") or {}).get("requirements") or []
+                traced = sum(1 for r in rows if r.get("source_id"))
+                return f"requirements={len(rows)} 有来源={traced} → {verdict}"
+        if "范围" in label or "资源" in label:
+            plan = next((a for a in reversed(state.get("artifacts") or [])
+                         if a.get("kind") == "plan"), None)
+            if plan:
+                fields = sum(1 for key in ("title", "scope", "approach", "resources")
+                             if (plan.get("content") or {}).get(key))
+                return f"plan={plan.get('id')} fields={fields}/4 → {verdict}"
+    except Exception:
+        pass
+    return f"{label} → {verdict}"
+
 MAX_PLAN_REVISIONS = 2
 TERMINAL = {"completed", "cancelled"}
 AUTOMATION_ACTIONS = {"run_auto", "run_guided", "resume_automation"}
@@ -502,8 +586,26 @@ class WorkflowEngine:
 
     @staticmethod
     def _gate(state, gate_id, checks):
-        result = {"id": gate_id, "passed": all(passed for _, passed in checks), "node": state["node"],
-                  "round": state["round"], "checks": [{"label": key, "passed": passed} for key, passed in checks]}
+        """记录一道门禁。
+
+        团队判据不变（例如 G1 是「至少三席赞同或有条件赞同」，MIN_SUPPORT=3），
+        但每一项都补上 id / kind / evidence —— 这是作业三「为什么放行或阻塞」的要求。
+        """
+        items = []
+        for label, passed in checks:
+            items.append({
+                "id": f"{gate_id}.{_slug(label)}", "label": label, "passed": bool(passed),
+                "kind": "fact", "evidence": _evidence_for(state, gate_id, label, passed),
+            })
+        verdict = all(item["passed"] for item in items)
+        result = {
+            "id": gate_id, "gate_id": gate_id, "rule_version": RULE_VERSION,
+            "passed": verdict, "verdict": "passed" if verdict else "blocked",
+            "node": state["node"], "round": state["round"], "checks": items,
+            "blocking": [item["id"] for item in items if not item["passed"]],
+            "next_actions": [f"补齐：{item['label']}" for item in items if not item["passed"]],
+            "computed_at": utcnow(), "input_version": state.get("version"),
+        }
         state["gates"].append(result)
         return result
 

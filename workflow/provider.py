@@ -32,14 +32,11 @@ OUTPUT_EXAMPLES = {
         "rationale": "可公开的简短依据",
         "objections": [{"type": "value", "blocking": True, "summary": "明确分歧", "claim_id": "只用给定观点标识"}],
     },
-    "options": {
-        "options": [{"title": "方案名称", "summary": "使用者可获得什么", "tradeoff": "代价或限制",
-                     "source_ids": ["只用输入中的提案编号"]}],
-        "recommended_index": 1, "reason": "推荐理由",
-    },
+    "synthesis": {"summary": "收敛结论", "decisions": ["结论及依据"]},
     "plan": {"title": "方案题目", "scope": "范围", "approach": "实施路径", "resources": "资源约束", "risks": ["关键风险"], "validation": ["验收方法"]},
     "evaluation": {"passed": True, "reason": "评分及放行建议", "scores": [], "constraint_violations": []},
     "requirements": {"requirements": [{"title": "需求条目", "acceptance": "可检验条件", "source_id": "只用给定观点或方案标识"}]},
+    # 整合自团队版：交付前的需求覆盖核验（DEV-R 的 user 席）。
     "alignment": {"findings": [{"target_id": "输入中的目标编号", "status": "covered",
                                 "requirement_ids": ["对应的需求编号"], "reason": "引用具体判据或指出缺口"}]},
 }
@@ -79,6 +76,92 @@ def _json_object(value: str | bytes) -> dict:
     if not isinstance(result, dict):
         raise ValueError("Expected JSON object")
     return result
+
+
+def _spec_features(spec_text: str) -> list[str]:
+    """从结构化设计规格里解析「功能」项，每项一条需求。
+
+    团队规格长这样：
+        功能：
+        - 发布商品：填标题、价格、图片，提交后进入审核
+        - 浏览商品：列表 + 搜索 + 详情页
+
+    解析到「约束」「验收」等下一个字段名就停，避免把约束当成功能。
+    """
+    lines = str(spec_text or "").splitlines()
+    stop_labels = ("约束", "验收", "范围", "非目标", "风险", "假设", "里程碑")
+    collecting = False
+    features = []
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        bare = line.lstrip("-•*· ").strip()
+        starts_label = any(bare.startswith(label) for label in stop_labels + ("功能", "范围"))
+        if line.startswith(("功能", "功能范围", "核心功能")):
+            collecting = True
+            continue
+        if collecting and any(bare.startswith(label) for label in stop_labels):
+            break
+        if collecting and bare:
+            # 去掉「发布商品：」里的冒号后说明，只留功能名
+            name, sep, detail = bare.partition("：")
+            if not sep:
+                name, sep, detail = bare.partition(":")
+            features.append((name.strip() or bare, detail.strip()))
+    return features
+
+
+def _subject(spec_text: str) -> str:
+    """从设计规格里提炼「做的是什么」，用于需求标题。
+
+    团队的规格是带字段的结构化文本（`项目：xxx` / `范围：` / `功能：` / `约束：`），
+    所以先按字段名找「项目」，找不到再退回第一行。直接取第一行会拿到「项目」两个字。
+    """
+    text = str(spec_text or "")
+    if not text.strip():
+        return ""
+    # 1) 结构化规格：优先取「项目：」「产品：」「标题：」这一行
+    for label in ("项目", "产品", "系统", "标题", "名称"):
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith(label):
+                # 去掉标签和冒号
+                for sep in ("：", ":"):
+                    if sep in line:
+                        value = line.split(sep, 1)[1].strip()
+                        if value:
+                            return _trim(value)
+    # 2) 没标签：取第一行非空内容
+    head = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    return _trim(_strip_verb(head))
+
+
+def _trim(value: str) -> str:
+    """掐到第一个分句，最多 24 字。"""
+    for sep in ("（", "(", "：", ":", "。", "；", ";", "，", ","):
+        cut, found, _rest = value.partition(sep)
+        if found and cut.strip():
+            value = cut.strip()
+            break
+    return value[:24]
+
+
+def _strip_verb(value: str) -> str:
+    """去掉「生成一个」「帮我做」这类动词前缀。"""
+    for prefix in ("请帮我做一个", "请帮我做个", "请帮我做", "请帮我生成", "请帮我设计",
+                   "帮我做一个", "帮我做个", "帮我做", "帮我生成", "帮我设计",
+                   "请生成一个", "请设计一个", "请做一个", "请开发一个",
+                   "生成一个", "设计一个", "开发一个", "做一个",
+                   "生成", "设计", "开发", "请帮我", "帮我", "请", "做"):
+        if value.startswith(prefix):
+            value = value[len(prefix):].strip()
+            break
+    for quantifier in ("一个", "一款"):
+        if value.startswith(quantifier):
+            value = value[2:].strip()
+            break
+    return value
 
 
 def _usage(raw: dict | None, model: str, elapsed_ms: int, live: bool) -> dict:
@@ -170,9 +253,11 @@ class DeepSeekProvider:
         if payload.get("kind") == "brief":
             system += "\n任务角色只可为 product、technology、evidence 或 challenger。难度只可为 low、medium 或 high。"
             system += "依赖只包含其他任务的编号，并确保不成环。"
-        output_limit = 6000 if strong else 2400
+        # 整合自团队版：核验要逐项覆盖所有目标，输出长度随目标数增长。
+        max_tokens = 2600 if strong else 1200
         if payload.get("kind") == "alignment":
-            output_limit = max(output_limit, min(6000, 400 + 140 * len(payload["targets"])))
+            targets = payload.get("targets") or []
+            max_tokens = max(max_tokens, min(6000, 400 + 140 * len(targets)))
             system += "\n所有目标都需返回。每项理由用一句简短中文说明。"
         body = {
             "model": model,
@@ -181,7 +266,7 @@ class DeepSeekProvider:
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False, allow_nan=False)},
             ],
             "response_format": {"type": "json_object"},
-            "max_tokens": output_limit,
+            "max_tokens": max_tokens,
             "stream": False,
             "thinking": {"type": "enabled" if strong else "disabled"},
         }
@@ -215,7 +300,7 @@ class DeepSeekProvider:
         try:
             choice = envelope["choices"][0]
             if choice.get("finish_reason") == "length":
-                raise ProviderError("DeepSeek 输出达到长度上限。", retryable=True, usage=usage)
+                raise ProviderError("DeepSeek 输出达到长度上限，请缩短任务要求后重试。", usage=usage)
             data = _json_object(choice["message"]["content"])
             if not data:
                 raise ValueError("Empty result")
@@ -282,14 +367,20 @@ def _demo_data(role: str, payload: dict) -> dict:
                 {"type": "value", "blocking": True, "summary": "先保障核心交付，或先扩展可选能力？需要明确优先级及暂不承诺的范围。", "claim_id": claims[0]},
             ]}
         return {"stance": "support", "rationale": "当前观点保留已确认的范围、交接和验收依据。", "objections": []}
-    if kind == "options":
-        return {
-            "options": [{"title": item["title"], "summary": item["summary"], "tradeoff": item["risk"],
-                         "source_ids": [item["id"]]} for item in payload.get("proposals", [])[:3]],
-            "recommended_index": 1, "reason": "这条方向优先覆盖核心目标，适合先做第一版。",
-        }
+    if kind == "synthesis":
+        return {"summary": f"汇总“{goal}”的共同方向", "decisions": ["依据已公开的观点及主持人决定确定工作范围"]}
     if kind == "plan":
-        return {"title": goal, "scope": "按已确认的核心目标划定首阶段交付范围。", "approach": "先确认对象与依赖，再完成核心流程和独立验证。", "resources": "按当前版本的职责和运行预算调度。", "risks": ["输入变化可能使上游决定失效", "关键依赖缺失时需要等待处理"], "validation": ["逐项核对核心目标与交付物", "验证异常路径和签收条件"]}
+        candidates = payload.get("candidates") or []
+        kept = [item.get("id") for item in candidates if isinstance(item, dict) and item.get("id")]
+        kept_text = "、".join(kept[:2]) if kept else "C-1、C-2"
+        dropped = kept[2] if len(kept) > 2 else "其余候选"
+        # 契约 §3 G2：approach 必须说明保留/放弃了哪些候选方向及理由，否则 G2 不该放行。
+        return {"title": goal, "scope": "按已确认的核心目标划定首阶段交付范围。",
+                "approach": f"保留 {kept_text} 作为首阶段主线，放弃 {dropped} 的并行推进，"
+                            f"理由是首阶段资源只够支撑一条主链，并行会让依赖汇合点无法验收。",
+                "resources": "按当前版本的职责和运行预算调度。",
+                "risks": ["输入变化可能使上游决定失效", "关键依赖缺失时需要等待处理"],
+                "validation": ["逐项核对核心目标与交付物", "验证异常路径和签收条件"]}
     if kind == "evaluation":
         reason, scores = {
             "product": ("方案覆盖核心目标，分期有助于控制首轮范围。", (5, 4, 4, 3, 4)),
@@ -301,16 +392,54 @@ def _demo_data(role: str, payload: dict) -> dict:
             {"dimension": dimension, "score": score} for dimension, score in zip(dimensions, scores)
         ], "constraint_violations": []}
     if kind == "requirements":
-        source = claims[0] if claims else "P-1"
+        # 流程模板可能没有 S1（群体讨论），此时没有 claim 可引用，
+        # 溯源到方案本身。用 payload 里给的真实 id，不要硬编 P-1。
+        ids = _valid_ids(payload.get("claims") or [])
+        plan_payload = payload.get("plan") or {}
+        plan_id = plan_payload.get("id") if isinstance(plan_payload, dict) else None
+        source = ids[0] if ids else (plan_id or "PLAN-1")
+        second = ids[1] if len(ids) > 1 else source
+        # 作业三：输入是设计规格 design spec，需求条目要真的体现规格内容，
+        # 不能是「交付“本次议题”」这种占位符。
+        # 整合版：团队引擎用 original_request 传规格原文，我们的节点用 spec_text。
+        spec_text = str(payload.get("spec_text") or payload.get("original_request")
+                        or payload.get("idea") or "").strip()
+        subject = _subject(spec_text) or goal
+        if not spec_text:
+            # 没有规格原文时明确标注，而不是假装有内容。
+            return {"requirements": [
+                {"title": "未提供设计规格，无法生成可验收的需求条目",
+                 "acceptance": "回到定题阶段，补充设计规格后再生成。", "source_id": source},
+            ]}
+        # 结构化规格（项目/范围/功能/约束/验收）→ 每个功能一条需求。
+        features = _spec_features(spec_text)
+        if features:
+            rows = []
+            for index, (name, detail) in enumerate(features[:8]):
+                acceptance = detail or f"{name} 能按规格走通，异常路径有提示。"
+                rows.append({
+                    "title": f"{subject}：{name}",
+                    "acceptance": f"{acceptance}" if detail else
+                                  f"{name} 能走通；异常与边界情况有明确提示。",
+                    "source_id": source if index % 2 == 0 else second,
+                })
+            return {"requirements": rows}
         return {"requirements": [
-            {"title": f"交付“{goal}”的确认范围及主要成果", "acceptance": "每项已确认目标都有对应成果及可核查判据。", "source_id": source},
-            {"title": "约束和异常处理可追溯", "acceptance": "每项阻塞都有责任角色、依据和继续条件；受影响的结果标注对应版本。", "source_id": claims[1] if len(claims) > 1 else source},
+            {"title": f"{subject}：交付范围与核心功能",
+             "acceptance": f"逐条对照设计规格中关于「{subject}」的目标，每项都有可核查的产出。",
+             "source_id": source},
+            {"title": f"{subject}：边界条件与异常处理",
+             "acceptance": "每项阻塞都有责任角色、依据和继续条件；受影响的结果标注对应版本。",
+             "source_id": second},
         ]}
+    # 整合自团队版：交付前核验。演示模式把所有目标标为待验证，
+    # 明确告诉使用者"要真跑一次验收"，而不是假装全通过。
     if kind == "alignment":
+        targets = payload.get("targets") or []
         return {"findings": [
-            {"target_id": target["id"], "status": "uncertain", "requirement_ids": [],
+            {"target_id": target.get("id"), "status": "uncertain", "requirement_ids": [],
              "reason": "演示模式只验证工作流。请用一条真实输入执行对应验收场景，记录结果。"}
-            for target in payload["targets"]
+            for target in targets if isinstance(target, dict)
         ]}
     return {"summary": f"针对“{goal}”完成结构化分析。", "role": role}
 

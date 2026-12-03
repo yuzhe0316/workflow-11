@@ -419,6 +419,9 @@ function runOverview(run) {
     + (run.waiting?.id === 'CHOICE' ? candidatePanel(run) : '') + signoffPanel(run)
     + `<div class="run-grid"><div class="stack">${panel('当前执行', details([['阶段', phaseName(run.stage)], ['节点', `${run.node || ''} ${run.node_label || nodeName(run.node)}`], ['运行编号', run.id], ['更新时间', date(run.updated_at)]]) + (run.node === 'N15' ? '' : waitingBox(run) + actionButtons(run)))}`
     + (run.waiting?.id === 'CHOICE' ? '' : candidatePanel(run)) + workPlan(run)
+    + taskGraph(run)
+    + gateOverview(run)
+    + executionTimeline(run)
     + `${panel('输入需求', `<p class="idea">${escape(run.idea || '暂无需求文本。')}</p>`)}`
     + `${panel('最近事件', recent.length ? `<ul class="run-logs">${recent.map(e => `<li><div><strong>${escape(e.title || e.type)}</strong><small>${escape(date(e.timestamp))}</small></div><small>${escape(e.node || e.stage || '运行')}</small></li>`).join('')}</ul>` : blank('暂无执行事件。'), '<button class="text-button" data-go="trace" type="button">打开运行记录 ↗</button>')}</div>`
     + `<aside class="stack">${usagePanel(run)}${panel('执行尝试', attempts.length ? `<ul class="run-logs">${attempts.map(attempt => `<li><div><strong>${escape(roleName(attempt.role))}</strong>${statusBadge(attempt.status)}</div><small>${escape(attempt.node || '')}${attempt.model ? ` · ${escape(attempt.model)}` : ''}</small></li>`).join('')}</ul>` : blank('模型及工具启动后显示尝试。'))}</aside></div>`;
@@ -981,3 +984,149 @@ root.addEventListener('click', event => {
 });
 
 load();
+
+/* ---------- 整合自可观测性版：三块可视化 ---------- */
+function taskGraph(run) {
+  const tasks = array(run.work_plan);
+  if (!tasks.length) return '';
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  const level = new Map();
+  const resolving = new Set();
+  const levelOf = id => {
+    if (level.has(id)) return level.get(id);
+    if (resolving.has(id)) return 0; // 理论上不会成环（引擎已校验），防御一下
+    resolving.add(id);
+    const task = byId.get(id);
+    const deps = array(task?.depends_on).filter(dep => byId.has(dep));
+    const value = deps.length ? Math.max(...deps.map(levelOf)) + 1 : 0;
+    resolving.delete(id);
+    level.set(id, value);
+    return value;
+  };
+  for (const task of tasks) levelOf(task.id);
+
+  const tiers = [];
+  for (const task of tasks) {
+    const row = level.get(task.id) || 0;
+    (tiers[row] = tiers[row] || []).push(task);
+  }
+
+  const NODE_W = 176, NODE_H = 74, GAP_X = 34, GAP_Y = 46, PAD = 16;
+  const columns = Math.max(...tiers.map(row => row.length));
+  const width = PAD * 2 + columns * NODE_W + (columns - 1) * GAP_X;
+  const height = PAD * 2 + tiers.length * NODE_H + (tiers.length - 1) * GAP_Y;
+
+  const position = new Map();
+  tiers.forEach((row, rowIndex) => {
+    const rowWidth = row.length * NODE_W + (row.length - 1) * GAP_X;
+    const startX = (width - rowWidth) / 2;
+    row.forEach((task, columnIndex) => {
+      position.set(task.id, {
+        x: startX + columnIndex * (NODE_W + GAP_X),
+        y: PAD + rowIndex * (NODE_H + GAP_Y),
+      });
+    });
+  });
+
+  const edges = [];
+  for (const task of tasks) {
+    const to = position.get(task.id);
+    for (const dep of array(task.depends_on)) {
+      const from = position.get(dep);
+      if (!from || !to) continue;
+      const x1 = from.x + NODE_W / 2;
+      const y1 = from.y + NODE_H;
+      const x2 = to.x + NODE_W / 2;
+      const y2 = to.y;
+      const mid = (y1 + y2) / 2;
+      edges.push(`<path class="dag-edge" d="M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}" marker-end="url(#arrow)"/>`);
+    }
+  }
+
+  const nodes = tasks.map(task => {
+    const spot = position.get(task.id);
+    const tone = task.difficulty === 'high' ? 'high' : task.difficulty === 'medium' ? 'mid' : 'low';
+    return `<g class="dag-node ${tone}" transform="translate(${spot.x},${spot.y})">`
+      + `<rect width="${NODE_W}" height="${NODE_H}" rx="10"/>`
+      + `<text class="dag-id" x="12" y="22">${escape(task.id)}</text>`
+      + `<text class="dag-tier" x="${NODE_W - 12}" y="22" text-anchor="end">${escape(difficultyNames[task.difficulty] || task.difficulty || '')}</text>`
+      + `<text class="dag-title" x="12" y="44">${escape(clip(task.title || task.id, 13))}</text>`
+      + `<text class="dag-role" x="12" y="62">${escape(clip(roleName(task.role), 14))}</text>`
+      + `</g>`;
+  }).join('');
+
+  return `<section class="panel dag-panel"><header class="panel-head"><h2>任务依赖图</h2>${badge(`${tasks.length} 个任务 · ${edges.length} 条依赖`, 'info')}</header>`
+    + `<div class="dag-scroll"><svg class="dag" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="任务依赖图">`
+    + `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">`
+    + `<path d="M0,0 L10,5 L0,10 z" class="dag-arrow-head"/></marker></defs>`
+    + edges.join('') + nodes + `</svg></div></section>`;
+}
+
+function clip(text, limit) {
+  const value = String(text ?? '');
+  return value.length > limit ? `${value.slice(0, limit)}…` : value;
+}
+
+/**
+ * 门禁可视化：每道门禁一个横条，宽度 = 通过项 / 总项。
+ * 一眼能看出「哪道门卡住了、卡几项」，比纯文字列表直观。
+ */
+
+function gateOverview(run) {
+  const gates = array(run.gates);
+  if (!gates.length) return '';
+  // 同一道门可能算过多次（重试/重开讨论），只显示每道门最近一次。
+  const latest = new Map();
+  for (const gate of gates) latest.set(gate.id, gate);
+  const rows = [...latest.values()].map(gate => {
+    const checks = array(gate.checks);
+    const passed = checks.filter(item => item.passed).length;
+    const total = checks.length || 1;
+    const ratio = Math.round((passed / total) * 100);
+    const tone = gate.passed ? 'ok' : gate.verdict === 'waiting' ? 'wait' : 'bad';
+    const failed = checks.filter(item => !item.passed);
+    return `<li class="gate-bar ${tone}">
+      <div class="gate-bar-head"><strong>${escape(gate.id)}</strong>
+        <span class="gate-bar-count">${passed}/${total} 项通过</span>
+        <span class="gate-bar-verdict">${gate.passed ? '通过' : gate.verdict === 'waiting' ? '等待' : '阻塞'}</span></div>
+      <div class="gate-bar-track"><div class="gate-bar-fill" style="width:${ratio}%"></div></div>
+      ${failed.length ? `<p class="gate-bar-note">未通过：${escape(failed.map(item => item.id || item.label).join('、'))}</p>` : ''}
+    </li>`;
+  }).join('');
+  return `<section class="panel"><header class="panel-head"><h2>门禁总览</h2>${badge(`${latest.size} 道门禁`, 'info')}</header><ul class="gate-bars">${rows}</ul></section>`;
+}
+
+/**
+ * 执行时间线：把事件按阶段分组，画成一条带节点的时间轴。
+ * 让人看到「哪些步骤花了尝试、哪里失败过、人工卡在哪」。
+ */
+
+function executionTimeline(run) {
+  const events = array(run.events);
+  if (!events.length) return '';
+  const marks = events.filter(event =>
+    ['node.started', 'node.completed', 'node.failed', 'node.blocked', 'gate.checked',
+     'human.approved', 'human.returned', 'agent.absent', 'agent.timeout', 'run.completed',
+     'run.forked', 'budget.exceeded'].includes(event.type));
+  const shown = marks.slice(-18);
+  const toneOf = event => {
+    if (/failed|timeout|absent/.test(event.type)) return 'bad';
+    if (/blocked/.test(event.type)) return 'bad';
+    if (/human/.test(event.type)) return 'wait';
+    if (/gate/.test(event.type)) return 'gate';
+    if (/completed/.test(event.type)) return 'ok';
+    return '';
+  };
+  const items = shown.map((event, index) => {
+    const current = state.selectedEvent && String(event.seq) === String(state.selectedEvent);
+    return `<li class="timeline-item ${toneOf(event)} ${current ? 'current' : ''}">`
+      + `<button type="button" class="timeline-dot" data-event="${escape(event.seq)}" title="${escape(event.title || event.type)}"></button>`
+      + `<div class="timeline-body"><span class="timeline-seq">#${escape(event.seq)}</span>`
+      + `<strong>${escape(clip(event.title || event.type, 22))}</strong>`
+      + `<small>${escape(event.node || event.stage || '')} · ${escape(date(event.timestamp))}</small></div></li>`;
+  }).join('');
+  return `<section class="panel"><header class="panel-head"><h2>执行时间线</h2>`
+    + `${badge(`最近 ${shown.length} / ${events.length} 条`, 'info')}</header>`
+    + `<div class="timeline-scroll"><ol class="timeline">${items}</ol></div></section>`;
+}
+
