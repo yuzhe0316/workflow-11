@@ -366,6 +366,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             "/index.html": ("index.html", "text/html; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+            # app.js 是 ES module，首行 import insights.js；漏了这条会让整页白屏。
+            "/insights.js": ("insights.js", "text/javascript; charset=utf-8"),
             "/mark.svg": ("mark.svg", "image/svg+xml"),
         }
         if path == "/favicon.ico":
