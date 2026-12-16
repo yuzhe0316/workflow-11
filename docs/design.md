@@ -2,6 +2,25 @@
 
 工作台把三次作业的产出连起来。作业一规定怎样发散、质疑、比较和确认需求。作业二用共享黑板、节点与门禁表达流程。作业三在同一数据上呈现角色、运行记录、异常、人工决定和历史时点。用户选择任意节点就能定位它需要的输入、实际产生的产物与导致下一步的原因。
 
+## 本轮迭代：从轻量流程到可验证的分层编排
+
+课堂点评（孔丁科）给出了两个方向：组 1 的轻量流程在小型项目上性价比高，但大型项目会遇到上下文爆炸、报告洪水和单一回退；组 3 的 DSH Super Agent 多层组织适合变更频繁的场景，但严肃场景仍要保留人工审核与关键节点决策。本轮据此把两条路线放在同一个工作台里，而不是用一条流水线包打天下。
+
+| 点评要点 | 本轮落点 | 可核查证据 |
+| --- | --- | --- |
+| 保留轻量项目的性价比 | 旧六阶段流程原样保留，创建运行时选 `legacy` | `workflow/engine.py`、`tests/` 下的既有六阶段回归 |
+| 方案与执行交接 | WB01–03 多角色设计，WB04–10 由规划、开发和测试组分工实现，WB05 和 WB09 各有三席并行审查。每步校验已有产物，WB04 起核对冻结规格，允许复用冻结产物新建运行 | `workflow/whitebox/nodes.py` 的 `BLOCKS`、`orchestration.blocks`、`scripts/verify_whitebox.py` |
+| 变更频繁时可用复杂编排，严肃场景保留人工关卡 | 默认自动推进。`review_policy=strict` 在 WB05、WB09 后暂停，可单次放行或切换全自动 | `workflow/whitebox/engine.py` 的 `_release_human_gate`、`scripts/verify_autonomy.py` |
+| REVIEW 节点的混合缺陷不要整包返工，参考 Autowonder 逐条核销 | WB09 登记文档 / 代码 / 测试缺陷，模板按缺陷并行准备补丁，合入时逐个核对版本。按需网页按文件分工，原审查席逐条提交证据，再运行静态回归 | `workflow/whitebox/handlers.py` 的逐条核销波次、`defects.json`、`09-defect-ledger.md` |
+| 真正的壁垒是把模糊标准变成可靠、自动化的验证体系 | 内核 B06 三态质量门 + 白盒每个节点的检查项；真实写入 Python 项目、跑单元 / 接口 / E2E，ZIP 封存后冷启动解压复验 | `workflow/kernel/quality_gate.py`、`frontend/kernel.html`、`scripts/verify_whitebox.py` |
+| 借鉴 Olympus4SWE 的确定性控制面 | DiffGate 只允许写 `solution/`、`artifacts/`、`dist/`，拒绝 `../` 与绝对路径；写入、检查与事件仍逐项留痕 | `WhiteboxEngine._write_file`、`scripts/verify_whitebox.py` 的越界探针 |
+| 产出必须真的可用 | 生成项目用标准库 SQLite 持久化，`--db` 绑定数据库；README 给出运行与测试命令 | `workflow/whitebox/content.py` 的 `CORE_PY` / `CLI_PY` / `README_MD` |
+| 冷启动不是只跑一遍单测 | 解压到全新目录后跑测试，再用四次独立 CLI 调用验证数据在进程之间不丢 | `handlers._cold_start`、`package.cold_start.persistence` |
+| 需求 → 任务 → 测试 → 检查 → 产物 → 事件可逐条回查 | WB10 生成 `traceability.json` / `traceability.md`，并提供交付回执 API | `content.traceability_matrix`、`GET /api/runs/{id}/traceability`、`GET /api/runs/{id}/receipt` |
+| 过程可视化 | 工作台画出 Router → 区块 → 10 节点 → ZIP 的流程图，以及需求 → 任务 → 测试 → 检查 → 产物 → 事件 → 回执的验证链；状态颜色与人工关卡同步运行快照 | `frontend/app.js` 的 `whiteboxFlowchart`、`verificationFlow`，`frontend/style.css` |
+
+边界也说清楚：白盒流程生成并验证的是本地可运行项目，不是任意外部 Git 仓库；多账号协作与真实计费对账仍不在首版范围。编排结构本身可复制，本轮真正增加的是可复核的验证证据，而不是更长的流水线。
+
 ## 主线与人工节点
 
 | 阶段 | 主要交付 | 关键控制 |

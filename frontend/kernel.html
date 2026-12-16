@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171717">
+  <meta name="description" content="通用多智能体协作开发平台内核演示：B01–B06、任务编排、质量门与 11 项契约验证">
+  <title>内核演示 · 合流</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/kernel.css">
+  <script type="module" src="/kernel.js"></script>
+</head>
+<body class="kernel-body">
+  <a class="skip-link" href="#kernel-main">跳到内核工作区</a>
+  <header class="kernel-top">
+    <a class="kernel-brand" href="/" aria-label="返回合流工作台">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span><strong>合流 · 内核</strong><small>B01–B06 · 契约与运行算法</small></span>
+    </a>
+    <nav class="kernel-nav" aria-label="内核导航">
+      <a href="/">工作台</a>
+      <a href="#verify-panel">11 项验证</a>
+      <a href="#discussion-panel">讨论八阶段</a>
+    </nav>
+  </header>
+
+  <main id="kernel-main" class="kernel-main" tabindex="-1">
+    <section class="kernel-hero">
+      <div>
+        <p class="eyebrow">通用多智能体协作开发平台</p>
+        <h1>任务编排内核</h1>
+        <p class="kernel-lead">
+          B01 生成版本化任务图，B02 用状态机控制每一次交接，B04 先产出候选再由本地核验，
+          B06 独立给出三态验收结论；B03 保存事件与调用，B05 读取同一批记录回放。
+        </p>
+        <div class="kernel-toolbar">
+          <label class="kernel-mode">规划模式
+            <select id="mode-select">
+              <option value="enhanced" selected>enhanced（增强）</option>
+              <option value="base">base（基线）</option>
+              <option value="hybrid">hybrid（模型补充）</option>
+            </select>
+          </label>
+          <button type="button" class="button button-secondary" id="create-run">新建运行</button>
+          <button type="button" class="button button-accent" id="create-demo">新建演示运行</button>
+          <button type="button" class="button button-secondary" id="discussion-demo">讨论八阶段演示</button>
+          <button type="button" class="button button-secondary" id="run-verify">运行 11 项验证</button>
+        </div>
+      </div>
+      <div class="kernel-hero-side" aria-hidden="true">
+        <span>WAITING</span><span>READY</span><span>RUNNING</span>
+        <span>REVIEWING</span><span>SUCCEEDED</span><span>BLOCKED</span>
+      </div>
+    </section>
+
+    <div class="kernel-grid">
+      <aside class="kernel-panel kernel-runs">
+        <header class="kernel-panel-head">
+          <h2>运行列表</h2>
+          <button type="button" class="button button-small button-secondary" id="refresh-runs">刷新</button>
+        </header>
+        <div id="run-list" class="kernel-run-list">
+          <p class="kernel-empty">正在读取内核运行…</p>
+        </div>
+      </aside>
+
+      <section class="kernel-panel kernel-workspace">
+        <header class="kernel-panel-head">
+          <div>
+            <h2 id="run-title">尚未选择运行</h2>
+            <p class="kernel-meta" id="run-meta">新建演示运行，或从左侧选择一条记录。</p>
+          </div>
+        </header>
+        <div class="kernel-actions">
+          <button type="button" class="button button-small" id="step-run">单步推进</button>
+          <button type="button" class="button button-small button-secondary" id="run-all">一键运行</button>
+          <button type="button" class="button button-small button-secondary" id="recover-run">中断恢复</button>
+        </div>
+        <div id="run-stats" class="kernel-stats"></div>
+        <div id="task-list" class="kernel-task-list">
+          <p class="kernel-empty">任务图会显示在这里。</p>
+        </div>
+      </section>
+
+      <section class="kernel-panel kernel-detail">
+        <header class="kernel-panel-head"><h2>任务详情</h2></header>
+        <div id="task-detail" class="kernel-task-detail">
+          <p class="kernel-empty">选择任务查看依赖、尝试与验收结论。</p>
+        </div>
+        <form id="message-form" class="kernel-message-form">
+          <h3>圆桌留言</h3>
+          <label>目标任务<select id="message-task"></select></label>
+          <label>留言内容<textarea id="message-content" rows="2" maxlength="2000" required placeholder="在派发边界进入任务的上下文"></textarea></label>
+          <button type="submit" class="button button-small">入队留言</button>
+        </form>
+      </section>
+
+      <section class="kernel-panel kernel-events">
+        <header class="kernel-panel-head">
+          <h2>事件与回放</h2>
+          <span class="badge" id="replay-badge">未读取</span>
+        </header>
+        <div id="replay-summary" class="kernel-replay">
+          <p class="kernel-empty">运行后展示状态重算、缺口与调用统计。</p>
+        </div>
+        <ol id="event-list" class="kernel-event-list"></ol>
+      </section>
+
+      <section class="kernel-panel kernel-discussion" id="discussion-panel">
+        <header class="kernel-panel-head">
+          <h2>讨论八阶段</h2>
+          <span class="badge" id="discussion-badge">未运行</span>
+        </header>
+        <div id="discussion-body" class="kernel-discussion-body">
+          <p class="kernel-empty">展示 INTAKE 到 COMPLETED、异议复核、有条件收敛、R1 与设计基线。</p>
+        </div>
+      </section>
+
+      <section class="kernel-panel kernel-verify" id="verify-panel">
+        <header class="kernel-panel-head">
+          <div>
+            <h2>本地契约闭环</h2>
+            <code class="kernel-command">python workflow_runtime/verify_contracts.py</code>
+          </div>
+          <span class="badge" id="verify-badge">未运行</span>
+        </header>
+        <div id="verify-body" class="kernel-verify-body">
+          <p class="kernel-empty">点击“运行 11 项验证”，在当前服务进程中执行临时数据库回归。</p>
+        </div>
+      </section>
+    </div>
+  </main>
+  <div id="kernel-toast" class="kernel-toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

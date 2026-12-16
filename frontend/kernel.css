@@ -1,0 +1,429 @@
+/* 内核演示页：沿用 /style.css 的变量与按钮，只补布局与状态色。 */
+
+.kernel-body {
+  background:
+    radial-gradient(circle at 88% -8%, var(--divider) 0, transparent 34%),
+    var(--canvas);
+  min-height: 100vh;
+}
+
+.kernel-top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 12px clamp(18px, 3vw, 44px);
+  border-bottom: 1px solid var(--line);
+  background: #fffffff2;
+  backdrop-filter: blur(12px);
+}
+
+.kernel-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.kernel-brand strong,
+.kernel-brand small { display: block; }
+.kernel-brand strong { font: 700 19px/1.2 var(--serif); letter-spacing: .04em; }
+.kernel-brand small { color: var(--muted); font-size: 11px; padding-top: 2px; }
+.kernel-brand .brand-mark { width: 34px; height: 36px; padding: 7px 6px; border-radius: 12px; }
+
+.kernel-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.kernel-nav a {
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--heading);
+  font-size: 12px;
+  font-weight: 650;
+}
+.kernel-nav a:hover { background: var(--soft); }
+
+.kernel-main {
+  width: min(1560px, 100%);
+  margin: 0 auto;
+  padding: 24px clamp(16px, 3vw, 44px) 64px;
+  outline: none;
+}
+
+.kernel-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, .32fr);
+  gap: 22px;
+  padding: clamp(22px, 4vw, 46px);
+  border-radius: 24px;
+  color: var(--inset);
+  background:
+    radial-gradient(ellipse at 92% 12%, var(--secondary), transparent 48%),
+    radial-gradient(ellipse at 8% 110%, var(--heading), transparent 42%),
+    var(--black);
+  box-shadow: 0 14px 34px #0000001f;
+  overflow: hidden;
+}
+
+.kernel-hero .eyebrow { color: var(--divider); }
+.kernel-hero h1 {
+  font: 700 clamp(32px, 4.6vw, 58px)/1.12 var(--serif);
+  letter-spacing: -.035em;
+  margin: 4px 0 12px;
+}
+.kernel-lead {
+  max-width: 760px;
+  color: var(--divider);
+  line-height: 1.8;
+  font-size: 13px;
+}
+.kernel-toolbar {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+}
+.kernel-mode {
+  display: grid;
+  gap: 5px;
+  color: var(--control-edge);
+  font-size: 11px;
+  letter-spacing: .05em;
+}
+.kernel-mode select {
+  min-height: 39px;
+  padding: 7px 30px 7px 10px;
+  border: 1px solid var(--caption);
+  border-radius: 8px;
+  background: var(--black);
+  color: var(--inset);
+}
+.kernel-hero .button-secondary {
+  background: var(--paper);
+  border-color: var(--control-edge);
+  color: var(--black);
+}
+.kernel-hero-side {
+  display: grid;
+  align-content: center;
+  gap: 7px;
+  justify-items: end;
+  font: 700 10px/1.1 ui-monospace, "Cascadia Code", Consolas, monospace;
+  letter-spacing: .12em;
+  color: var(--control-edge);
+}
+.kernel-hero-side span {
+  padding: 5px 9px;
+  border: 1px solid var(--subtle);
+  border-radius: 999px;
+  background: #0000008c;
+}
+
+.kernel-grid {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1.45fr) minmax(290px, .85fr);
+  gap: 16px;
+  margin-top: 18px;
+  align-items: start;
+}
+
+.kernel-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: 0 8px 22px #00000010;
+  overflow: hidden;
+}
+.kernel-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.kernel-panel-head h2 {
+  font: 700 15px/1.3 var(--serif);
+  letter-spacing: .02em;
+}
+.kernel-meta,
+.kernel-command {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 4px;
+}
+.kernel-command {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: var(--heading);
+}
+.kernel-empty {
+  padding: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.kernel-runs { position: sticky; top: 74px; }
+.kernel-run-list { display: grid; gap: 4px; padding: 8px; max-height: 62vh; overflow-y: auto; }
+.kernel-run {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.kernel-run:hover { background: var(--soft); }
+.kernel-run[aria-current="true"] { background: var(--hover); border-color: var(--control-edge); }
+.kernel-run .run-copy { min-width: 0; display: grid; gap: 2px; }
+.kernel-run .run-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.kernel-run .run-copy small { color: var(--muted); font-size: 10px; }
+.kernel-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: var(--quiet); }
+.kernel-dot.completed { background: var(--pass-dot); }
+.kernel-dot.failed { background: var(--error-ink); }
+.kernel-dot.running { background: var(--focus-line); box-shadow: 0 0 0 3px var(--focus-wash); }
+
+.kernel-workspace .kernel-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 12px 16px 0;
+}
+.kernel-stats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 16px 15px;
+  border-bottom: 1px solid var(--line);
+}
+.kernel-stat {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--heading);
+  font-size: 11px;
+  font-weight: 650;
+}
+.kernel-stat strong { font-size: 13px; color: var(--black); }
+
+.kernel-task-list { padding: 8px; max-height: 58vh; overflow-y: auto; }
+.kernel-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.kernel-task:hover { background: var(--soft); }
+.kernel-task[aria-current="true"] { background: var(--hover); border-color: var(--control-edge); }
+.kernel-task .task-copy { min-width: 0; display: grid; gap: 2px; }
+.kernel-task .task-copy strong { font-size: 12px; overflow-wrap: anywhere; }
+.kernel-task .task-copy small { color: var(--muted); font-size: 10px; }
+.kernel-task .task-tail { display: flex; align-items: center; gap: 6px; }
+.task-id {
+  font: 700 10px/1.2 ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: var(--body);
+}
+
+.kernel-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font: 700 9px/1.2 ui-monospace, "Cascadia Code", Consolas, monospace;
+  letter-spacing: .02em;
+  white-space: nowrap;
+  background: var(--hover);
+  color: var(--body);
+}
+.kernel-status.READY { background: var(--selected); color: var(--heading); }
+.kernel-status.RUNNING { background: var(--focus-wash); color: var(--focus-ink); }
+.kernel-status.REVIEWING { background: var(--gate-wash); color: var(--gate-ink); }
+.kernel-status.SUCCEEDED { background: var(--pass-wash); color: var(--pass-ink); }
+.kernel-status.FAILED { background: var(--danger-bg); color: var(--danger); }
+.kernel-status.BLOCKED { background: var(--hold-wash); color: var(--hold-ink); }
+.kernel-status.RETRYING { background: var(--hold-wash); color: var(--hold-ink); }
+
+.kernel-detail { display: grid; }
+.kernel-task-detail { padding: 14px 16px; font-size: 12px; line-height: 1.65; }
+.kernel-detail h3 {
+  font-size: 13px;
+  margin: 14px 0 5px;
+  color: var(--black);
+}
+.kernel-kv { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 4px 8px; margin: 8px 0; }
+.kernel-kv dt { color: var(--muted); font-size: 11px; }
+.kernel-kv dd { margin: 0; overflow-wrap: anywhere; }
+.kernel-attempt {
+  margin-top: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.kernel-attempt strong { font-size: 11px; }
+.kernel-attempt p { color: var(--muted); font-size: 11px; margin-top: 3px; }
+.kernel-finding {
+  margin-top: 6px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: var(--warn-bg);
+  color: var(--heading);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.kernel-finding.blocking { background: var(--danger-bg); color: var(--danger); }
+
+.kernel-message-form {
+  display: grid;
+  gap: 7px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+}
+.kernel-message-form h3 { font-size: 12px; }
+.kernel-message-form label { display: grid; gap: 4px; color: var(--muted); font-size: 11px; }
+.kernel-message-form select,
+.kernel-message-form textarea {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--control-edge);
+  border-radius: 7px;
+  background: white;
+  color: var(--text);
+  resize: vertical;
+}
+.kernel-message-form button { justify-self: start; }
+
+.kernel-events { grid-column: span 1; }
+.kernel-replay {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.65;
+}
+.kernel-replay .kernel-kv { grid-template-columns: 92px minmax(0, 1fr); }
+.kernel-event-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px 12px;
+  max-height: 44vh;
+  overflow-y: auto;
+  counter-reset: event;
+}
+.kernel-event-list li {
+  display: grid;
+  grid-template-columns: 42px 132px minmax(0, 1fr);
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--heading);
+}
+.kernel-event-list li:nth-child(odd) { background: var(--paper); }
+.kernel-event-list .seq {
+  font: 700 10px/1.45 ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: var(--caption);
+}
+.kernel-event-list .type { font-weight: 700; overflow-wrap: anywhere; }
+.kernel-event-list .payload { color: var(--muted); overflow-wrap: anywhere; }
+
+.kernel-discussion,
+.kernel-verify { grid-column: span 2; }
+.kernel-verify { grid-column: span 1; }
+.kernel-discussion-body,
+.kernel-verify-body { padding: 14px 16px; font-size: 12px; line-height: 1.65; }
+.kernel-stage-list { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 12px; }
+.kernel-stage {
+  padding: 5px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--control-edge);
+  background: var(--inset);
+  color: var(--heading);
+  font: 700 9px/1.2 ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+.kernel-stage.current { background: var(--accent); color: var(--black); border-color: var(--control-edge); }
+.kernel-section { margin-top: 13px; }
+.kernel-section h3 { font-size: 12px; color: var(--black); margin-bottom: 5px; }
+.kernel-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.kernel-table th,
+.kernel-table td { padding: 5px 6px; border-bottom: 1px solid var(--selected); text-align: left; vertical-align: top; }
+.kernel-table th { color: var(--muted); font-weight: 650; }
+.kernel-code {
+  display: block;
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: var(--inset);
+  color: var(--heading);
+  font: 11px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.kernel-check {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 4px 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--selected);
+}
+.kernel-check:last-child { border-bottom: 0; }
+.kernel-check .check-mark {
+  font: 700 9px/1.3 ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: var(--body);
+}
+.kernel-check.failed .check-mark { color: var(--danger); }
+.kernel-check strong { font-size: 11px; }
+.kernel-check p { color: var(--muted); font-size: 10px; margin-top: 2px; overflow-wrap: anywhere; }
+.kernel-check .error { color: var(--danger); white-space: pre-wrap; }
+
+.kernel-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 30;
+  max-width: min(420px, calc(100vw - 40px));
+  padding: 11px 14px;
+  border-radius: 9px;
+  background: var(--black);
+  color: var(--inset);
+  box-shadow: 0 12px 26px #00000038;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.kernel-toast.bad { background: var(--error-ink); }
+
+@media (max-width: 1180px) {
+  .kernel-grid { grid-template-columns: 210px minmax(0, 1fr); }
+  .kernel-detail { grid-column: span 1; }
+  .kernel-events { grid-column: span 1; }
+  .kernel-discussion,
+  .kernel-verify { grid-column: span 2; }
+}
+
+@media (max-width: 820px) {
+  .kernel-hero { grid-template-columns: 1fr; }
+  .kernel-hero-side { display: none; }
+  .kernel-grid { grid-template-columns: 1fr; }
+  .kernel-runs { position: static; }
+  .kernel-discussion,
+  .kernel-verify { grid-column: span 1; }
+  .kernel-event-list li { grid-template-columns: 34px 108px minmax(0, 1fr); }
+}

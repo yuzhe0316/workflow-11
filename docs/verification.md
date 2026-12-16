@@ -74,13 +74,22 @@ $ python scripts/run_tests.py
 | 权限 | 非主持人 `approve` → 403 `forbidden`；观察者不能推进 | `test_engine_rejects_product_seat_approve` |
 | 一席否决 | 任一评价席 `verdict=false` → `G3.verdicts` 不通过（`verdict_rejected`） | `test_evaluation_verdicts_are_per_seat_not_averaged` |
 
+本轮新增两条可独立复跑的验证轨迹，二者与旧六阶段共用同一个 SQLite 文件，但不改变旧流程的事件与门禁口径：
+
+| 轨迹 | 现在怎么验证 | 证据 |
+| --- | --- | --- |
+| 任务编排内核 B01–B06 | 11 项本地契约闭环：规范化摘要、拓扑排序、计划 CAS、三种规划模式、质量门三态、重试预算、中断恢复、圆桌留言、控制节点、事件回放、讨论八阶段 | `python workflow_runtime/verify_contracts.py` 输出 `11/11` |
+| 白盒 10 节点流水线 | 验证四个区块交接、规划、编码与测试组并发执行、WB05 和 WB09 各有三席并发评审、复用方案生成 CLI 版本、缺陷分步核销、每个节点检查全通过、严格模式两道人工关卡、DiffGate 拒绝越界写入、追溯矩阵闭合、交付回执一致、ZIP 冷启动跑测试并跨进程验证 SQLite 持久化 | `python scripts/verify_whitebox.py` 的逐项 `[ok]` 输出 |
+
+两条轨迹均离线、确定性，不需要网络或 API 密钥。白盒流程的源码与测试真实落盘到 `data/whitebox/<run-id>/solution/`；生成的产品用 SQLite 持久化，ZIP 复验在临时目录冷启动后重跑完整测试，并用四次独立 CLI 调用确认数据在进程之间不丢。追溯矩阵与交付回执让每条需求都能回到任务、测试、检查、产物和事件，不再只是模拟产物。
+
 ## 五、仍未覆盖 / 后续范围
 
 诚实标注，不假装覆盖：
 
 | 项 | 现状 | 原因 |
 | --- | --- | --- |
-| 接入真实代码仓库执行 | 模拟产物 | 首版范围外；`commit_id` 字段已就位，接 git 即可 |
+| 接入外部 Git 仓库执行 | 白盒流程已真实写入并测试本地项目，尚未接任意外部仓库 | `commit_id` 与产物路径已就位；接 git clone / push 即可 |
 | 多账号协作 | 单机 | 面向本机单人演示 |
 | 真实计费对账 | 估算值 | 演示模式 `billed=false`；接 DeepSeek 后为估算 |
 
@@ -90,13 +99,19 @@ $ python scripts/run_tests.py
 # 1. 单元与契约回归
 python scripts/run_tests.py
 
-# 2. 四条演示轨迹
+# 2. 四条演示轨迹（旧六阶段）
 python scripts/verify_demo.py
 
 # 3. 单独跑某条
 python scripts/verify_demo.py blocked
 
-# 4. 起可交互的演示服务
+# 4. 任务编排内核 11 项契约闭环
+python workflow_runtime/verify_contracts.py
+
+# 5. 白盒 10 节点端到端（含严格模式人工关卡）
+python scripts/verify_whitebox.py
+
+# 6. 起可交互的演示服务
 python scripts/serve_demo.py
 #    按提示打开 http://127.0.0.1:<PORT>/#workflow
 ```

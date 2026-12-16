@@ -2,11 +2,14 @@
 
 import json
 import os
+import re
 import time
+from http.client import HTTPException
 from pathlib import Path
 from typing import Protocol
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 ENDPOINT = "https://api.deepseek.com/chat/completions"
@@ -92,24 +95,35 @@ class Provider(Protocol):
         """Return structured data, the actual model, and provider usage."""
 
 
+def supports_web_generation(provider):
+    """A mixed routing table must cover every required seat of the custom workflow."""
+    return getattr(provider, "custom_ready", getattr(provider, "mode", None) in ("deepseek", "compatible"))
+
+
 class ProviderError(RuntimeError):
     """User-facing provider failure without credentials, prompt, or response text."""
 
-    def __init__(self, message: str, *, status: int | None = None, retryable: bool = False, usage: dict | None = None):
+    def __init__(self, message: str, *, status: int | None = None, retryable: bool = False,
+                 usage: dict | None = None, reason: str = ""):
         super().__init__(message)
         self.status = status
         self.retryable = retryable
         self.usage = usage
+        self.reason = reason
 
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        # Keep the bearer token scoped to the configured official endpoint.
+        # Never forward a credential or a project to a redirect target.
         return None
 
 
 def _open_request(request, timeout: float):
-    return build_opener(_NoRedirect()).open(request, timeout=timeout)
+    # A local inference server must stay on this computer even if the system
+    # proxy has no localhost exception. Remote HTTPS keeps the normal OS route.
+    local = urlsplit(request.full_url).hostname in {"localhost", "127.0.0.1", "::1"}
+    opener = build_opener(_NoRedirect(), ProxyHandler({}) if local else ProxyHandler())
+    return opener.open(request, timeout=timeout)
 
 
 def _reject_nonfinite(value: str):
@@ -261,31 +275,65 @@ def _http_failure(status: int) -> ProviderError:
                          retryable=status in {408, 429} or 500 <= status <= 599)
 
 
-class DeepSeekProvider:
-    mode = "deepseek"
+class ChatCompletionsProvider:
+    """Structured chat over a validated endpoint. Never inherits an environment key."""
 
-    def __init__(self, *, timeout: float = 45, api_key: str | None = None,
-                 allow_saved: bool = False):
-        # 密钥来源优先级：显式传入（网页里填的）> 环境变量 > 本地密钥文件。
-        # 默认不读文件：make_provider() 必须保持纯函数语义，
-        # 否则"环境变量为空就该报错"这条安全约定会被悄悄绕过。
-        # 只有工作台启动时（allow_saved=True）才额外认本机保存的密钥。
-        key = (api_key or "").strip() or os.environ.get("DEEPSEEK_API_KEY", "").strip()
-        if not key and allow_saved:
-            key = _read_saved_key()
-        if not key:
-            raise ProviderError("还没有配置 DeepSeek 密钥，请在工作台页面右上角填写。")
-        if any(character.isspace() or ord(character) < 33 or ord(character) > 126 for character in key):
-            raise ProviderError("密钥格式无效：只能包含可见的 ASCII 字符，不能有空格。")
-        self._api_key = key
-        self.fast_model = os.environ.get("DEEPSEEK_FAST_MODEL", "").strip() or "deepseek-flash"
-        self.reasoning_model = os.environ.get("DEEPSEEK_REASONING_MODEL", "").strip() or "deepseek-v4-pro"
-        self.model_tiers = {"economy": self.fast_model, "balanced": self.fast_model, "strong": self.reasoning_model}
+    mode = "compatible"
+
+    def __init__(self, *, endpoint, model, api_key, json_mode=True, timeout=45, project_tokens=None):
+        self.endpoint = endpoint
+        self.model_tiers = dict.fromkeys(("economy", "balanced", "strong"), model)
+        self._api_key = api_key
+        self.json_mode = json_mode
         self.timeout = timeout
+        self.project_tokens = project_tokens
+
+    def _official_deepseek(self, model):
+        # Services added from Settings use the compatible adapter too. Never
+        # infer support for vendor parameters from a model alias on a proxy.
+        url = urlsplit(self.endpoint)
+        return (url.scheme == "https" and url.hostname == "api.deepseek.com"
+                and model.lower().startswith("deepseek-"))
+
+    def _request_parts(self, model, system, user, limit, strong):
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        # New GPT and o-series models count reasoning against the completion
+        # budget. Other Chat Completions servers may only understand max_tokens.
+        reasoning = re.match(r"^(?:o[1-9]\d*|gpt-(?:[5-9]|\d{2,}))(?:[.-]|$)", model, re.I)
+        modern = reasoning or urlsplit(self.endpoint).hostname == "api.openai.com"
+        body = {
+            "model": model,
+            "messages": [
+                {"role": "developer" if reasoning else "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "max_completion_tokens" if modern else "max_tokens": limit,
+            "stream": False,
+        }
+        if self.json_mode:
+            body["response_format"] = {"type": "json_object"}
+        if self.mode == "deepseek" or self._official_deepseek(model):
+            body["thinking"] = {"type": "enabled" if strong else "disabled"}
+            if strong:
+                body["reasoning_effort"] = "low"
+        return headers, body
+
+    @staticmethod
+    def _token_counts(envelope):
+        return envelope.get("usage")
+
+    @staticmethod
+    def _content(envelope, usage):
+        choice = envelope["choices"][0]
+        if choice.get("finish_reason") == "length":
+            raise ProviderError("模型输出达到长度上限，已丢弃不完整的回复。", usage=usage, reason="output_limit")
+        return choice["message"]["content"]
 
     def generate(self, role: str, instruction: str, payload: dict, tier: str) -> dict:
         strong = tier == "strong"
-        model = self.reasoning_model if strong else self.fast_model
+        model = self.model_tiers.get(tier, self.model_tiers["balanced"])
         example = OUTPUT_EXAMPLES.get(payload.get("kind"))
         system = (
             f"你是软件工程群体讨论流程的 {role} 角色。{instruction}\n"
@@ -308,59 +356,131 @@ class DeepSeekProvider:
             system += "依赖只包含其他任务的编号，并确保不成环。"
         # 整合自团队版：核验要逐项覆盖所有目标，输出长度随目标数增长。
         max_tokens = 2600 if strong else 1200
+        project = payload.get("kind") == "web_project"
+        if project:
+            # File owners return whole files, including during repairs. A saved
+            # override applies to this service only, never to connection probes.
+            writes_file = payload.get("seat") in ("markup", "style", "logic")
+            default = (65536 if writes_file else 32768) if self._official_deepseek(model) else 8192
+            max_tokens = self.project_tokens or default
+        if payload.get("kind") == "conversation" and self._official_deepseek(model):
+            max_tokens = 16384
         if payload.get("kind") == "alignment":
             targets = payload.get("targets") or []
             max_tokens = max(max_tokens, min(6000, 400 + 140 * len(targets)))
             system += "\n所有目标都需返回。每项理由用一句简短中文说明。"
-        body = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False, allow_nan=False)},
-            ],
-            "response_format": {"type": "json_object"},
-            "max_tokens": max_tokens,
-            "stream": False,
-            "thinking": {"type": "enabled" if strong else "disabled"},
-        }
-        if strong:
-            body["reasoning_effort"] = "low"
+        if payload.get("kind") == "connection_check":
+            # The expected reply is tiny, but thinking models can exhaust a
+            # 64-token limit before producing any visible answer.
+            max_tokens = 64 if self.mode == "deepseek" else 1024
+        user = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        headers, body = self._request_parts(model, system, user, max_tokens, strong)
         encoded = json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
-        if len(encoded) > MAX_INPUT_BYTES:
+        if len(encoded) > (2_097_152 if project else MAX_INPUT_BYTES):
             raise ProviderError("模型输入超过原型限制，请缩短议题或已引用材料。")
-        request = Request(ENDPOINT, data=encoded, headers={
-            "Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json",
-        }, method="POST")
+        request = Request(self.endpoint, data=encoded, headers=headers, method="POST")
         started = time.monotonic()
         try:
-            with _open_request(request, self.timeout) as response:
-                raw = response.read(MAX_RESPONSE_BYTES + 1)
+            timeout = max(self.timeout, min(900, max(150, max_tokens // 80))) if project else self.timeout
+            response_limit = 2_097_152 if project else MAX_RESPONSE_BYTES
+            with _open_request(request, timeout) as response:
+                raw = response.read(response_limit + 1)
         except HTTPError as error:
             error.close()
+            if self.mode != "deepseek":
+                hint = "请检查 API 密钥和模型权限。" if error.code in (401, 403) else "请检查接口地址和模型参数。"
+                raise ProviderError(f"模型服务返回 HTTP {error.code}，{hint}", status=error.code,
+                                    retryable=error.code in (408, 429) or error.code >= 500) from None
             raise _http_failure(error.code) from None
-        except (URLError, TimeoutError, OSError):
-            raise ProviderError("无法连接 DeepSeek 或请求超时，可从当前节点重试。", retryable=True) from None
+        except (URLError, TimeoutError, OSError, HTTPException):
+            raise ProviderError("无法连接模型服务或请求超时，可从当前节点重试。", retryable=True) from None
         elapsed_ms = round((time.monotonic() - started) * 1000)
-        if len(raw) > MAX_RESPONSE_BYTES:
-            raise ProviderError("DeepSeek 返回超出原型支持的响应大小。")
+        if len(raw) > response_limit:
+            raise ProviderError("模型返回超出支持的响应大小。")
         try:
             envelope = _json_object(raw)
         except (ValueError, TypeError, UnicodeError, RecursionError):
-            raise ProviderError("DeepSeek 未返回可解析的响应。") from None
+            raise ProviderError("模型服务未返回可解析的响应。") from None
         reported_model = envelope.get("model")
         actual_model = reported_model if isinstance(reported_model, str) and 0 < len(reported_model) <= 120 else model
-        usage = _usage(envelope.get("usage"), model, elapsed_ms, live=True)
+        usage = _usage(self._token_counts(envelope), model, elapsed_ms, live=True)
+        if project:
+            usage["output_limit"] = max_tokens
+        if self.mode != "deepseek":
+            usage.update(source="compatible_api", estimated_cost_usd=None)
         try:
-            choice = envelope["choices"][0]
-            if choice.get("finish_reason") == "length":
-                raise ProviderError("DeepSeek 输出达到长度上限，请缩短任务要求后重试。", usage=usage)
-            data = _json_object(choice["message"]["content"])
+            data = _json_object(self._content(envelope, usage))
             if not data:
                 raise ValueError("Empty result")
         except (AttributeError, UnicodeError, ValueError, TypeError, KeyError, IndexError, RecursionError):
-            raise ProviderError("DeepSeek 未按约定返回完整结构化成果。", retryable=True, usage=usage) from None
+            raise ProviderError("模型未按约定返回完整结构化成果。", retryable=True, usage=usage) from None
+        if len(self._api_key) >= 8 and self._api_key in json.dumps([actual_model, data], ensure_ascii=False):
+            raise ProviderError("模型响应包含敏感凭据，已拦截。", usage=usage)
         # Usage and the public answer are returned. Private reasoning_content stays out of logs and state.
         return {"data": data, "model": actual_model, "usage": usage}
+
+
+class AnthropicMessagesProvider(ChatCompletionsProvider):
+    """Use native Messages authentication, system prompt and typed content blocks."""
+
+    def _request_parts(self, model, system, user, limit, strong):
+        headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
+        if self._api_key:
+            headers["x-api-key"] = self._api_key
+        return headers, {
+            "model": model, "system": system, "max_tokens": limit, "stream": False,
+            "messages": [{"role": "user", "content": user}],
+        }
+
+    @staticmethod
+    def _token_counts(envelope):
+        raw = envelope.get("usage")
+        if not isinstance(raw, dict):
+            return None
+        # Anthropic reports uncached input and cache creation/read separately.
+        tokens = (raw.get("input_tokens"), raw.get("cache_creation_input_tokens", 0),
+                  raw.get("cache_read_input_tokens", 0))
+        valid = all(type(n) is int and n >= 0 for n in tokens)
+        return {"prompt_tokens": sum(tokens) if valid else None,
+                "prompt_cache_hit_tokens": raw.get("cache_read_input_tokens"),
+                "completion_tokens": raw.get("output_tokens")}
+
+    @staticmethod
+    def _content(envelope, usage):
+        reason = envelope.get("stop_reason")
+        if reason == "max_tokens":
+            raise ProviderError("模型输出达到长度上限，已丢弃不完整的回复。", usage=usage, reason="output_limit")
+        if reason == "model_context_window_exceeded":
+            raise ProviderError("输入与回复超出模型上下文，请选用更长上下文的模型。", usage=usage, reason="context_limit")
+        if reason not in (None, "end_turn", "stop_sequence"):
+            raise ProviderError("Claude 未完成本次文本请求，请检查输入或模型设置。", usage=usage)
+        blocks = envelope["content"]
+        if not isinstance(blocks, list):
+            raise ValueError("Invalid message content")
+        # Only public text is part of the result. Never surface thinking blocks.
+        return "".join(item["text"] for item in blocks if item.get("type") == "text")
+
+
+class DeepSeekProvider(ChatCompletionsProvider):
+    mode = "deepseek"
+
+    def __init__(self, *, timeout: float = 45, api_key: str | None = None,
+                 allow_saved: bool = False):
+        # 密钥来源优先级：显式传入（网页里填的）> 环境变量 > 本地密钥文件。
+        # 默认不读文件：make_provider() 必须保持纯函数语义，
+        # 否则"环境变量为空就该报错"这条安全约定会被悄悄绕过。
+        # 只有工作台启动时（allow_saved=True）才额外认本机保存的密钥。
+        key = (api_key or "").strip() or os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not key and allow_saved:
+            key = _read_saved_key()
+        if not key:
+            raise ProviderError("还没有配置 DeepSeek 密钥，请在工作台页面右上角填写。")
+        if any(character.isspace() or ord(character) < 33 or ord(character) > 126 for character in key):
+            raise ProviderError("密钥格式无效：只能包含可见的 ASCII 字符，不能有空格。")
+        self.fast_model = os.environ.get("DEEPSEEK_FAST_MODEL", "").strip() or "deepseek-flash"
+        self.reasoning_model = os.environ.get("DEEPSEEK_REASONING_MODEL", "").strip() or "deepseek-v4-pro"
+        super().__init__(endpoint=ENDPOINT, model=self.fast_model, api_key=key, timeout=timeout)
+        self.model_tiers["strong"] = self.reasoning_model
 
 
 def _goal(payload) -> str:

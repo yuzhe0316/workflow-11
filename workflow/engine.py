@@ -193,6 +193,9 @@ class WorkflowEngine:
 
     def _recover_incomplete_steps(self):
         for state in self.store.list_runs():
+            # 白盒流水线有独立的 10 节点状态机，旧引擎不能按 N01/阶段去恢复它。
+            if state.get("flow") == "whitebox" or str(state.get("id", "")).startswith("wb-"):
+                continue
             if state["status"] != "running" and not state.get("automatic_active"):
                 continue
             if state.get("automatic_active"):

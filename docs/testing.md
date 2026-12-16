@@ -4,6 +4,13 @@
 > **19 条验收场景哪条真测了、哪条还是缺口、缺口归谁补。**
 > 最后更新：2026-12-02（TEST 模块交付）
 
+> 2026-12-11 本机复跑状态（Python 3.14.7）：`python -m unittest discover -s tests -v` 为 247 项、
+> 35 项 `expectedFailure`、0 项意外失败；`python scripts/verify_demo.py` 为 1/4 通过。
+> 失败集中在旧六阶段轨迹 2（G1 在 3/4 赞同下未阻塞）、轨迹 3（人工裁决 `stale_version`）
+> 与轨迹 4（恢复时 `KeyError: 'N02'`）。这三项属于本文记录的已知差异，本轮白盒与内核迭代
+> 未改动旧引擎的门禁与恢复判据，故未在此轮处理；下方“4/4”与“expectedFailure 为 0”为交付时口径，
+> 不是当前本机实测值。
+
 跑法：
 
 ```bash

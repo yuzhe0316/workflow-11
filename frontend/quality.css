@@ -1,0 +1,66 @@
+/* 与协作台共用人工确认入口。状态颜色沿用工作区设置。 */
+.qa-page{max-width:1250px;margin:0 auto;color:var(--black);font-size:14px;padding-bottom:48px}
+.qa-title,.qa-gate,.qa-proof header,.qa-defects header,.qa-overview,.qa-stamp,.qa-gate>div:last-child{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.qa-page h1,.qa-page h2,.qa-page p{margin:0}
+.qa-page h1{font-size:25px;letter-spacing:-.5px}
+.qa-page h2{font-size:17px}
+.qa-page p,.qa-gate p,.qa-proof small,.qa-defects header span{color:var(--caption);font-size:13px;line-height:1.65}
+.qa-page p,.qa-gate p{margin:5px 0 0}
+.qa-page button,.qa-gate button,.crew .qa-gate button{border:1px solid var(--control-edge);border-radius:7px;padding:7px 12px;color:var(--black);background:var(--shell-surface);font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap}
+.qa-page button:hover,.crew .qa-gate button:hover{background:var(--hover)}
+.qa-gate{margin:17px 0;padding:16px 18px;background:var(--hold-wash);border-radius:10px;color:var(--hold-ink)}
+.qa-gate p{color:inherit;font-size:12px}
+.qa-gate>div:last-child{gap:8px}
+.qa-gate button[data-action=auto_continue],.crew .qa-gate button[data-action=auto_continue],.qa-proof .qa-retry{color:var(--shell-surface);background:var(--black);border-color:var(--black)}
+.qa-gate button:disabled,.qa-proof button:disabled{opacity:.6;cursor:wait}
+.qa-overview{padding:20px 0;gap:24px;color:var(--caption);font-size:13px}
+.qa-overview strong{font-size:23px;color:var(--black);font-variant-numeric:tabular-nums}
+.qa-overview strong small{font-size:13px;font-weight:500}
+.qa-scale{display:flex;gap:4px;flex:1}
+.qa-scale i{flex:1;height:6px;background:var(--control-edge);border-radius:3px}
+.qa-scale i.completed{background:var(--black)}
+.qa-scale i.running{background:var(--shell-accent)}
+.qa-scale i.failed{background:var(--error-ink)}
+.qa-inspect,.qa-defects{border:1px solid var(--divider);border-radius:12px;background:var(--shell-surface);overflow:hidden}
+.qa-inspect{display:grid;grid-template-columns:minmax(242px,26%) minmax(0,1fr)}
+.qa-inspect nav{padding:10px;display:flex;flex-direction:column;border-right:1px solid var(--divider)}
+.qa-inspect .qa-node{display:grid;grid-template-columns:46px 1fr auto;align-items:center;text-align:left;border:0;min-height:42px;flex:1;padding:0 10px}
+.qa-node[aria-current],.qa-node[aria-current]:hover{background:var(--selected)}
+.qa-node b,.qa-proof li b,.qa-defect summary b{font-weight:550}
+.qa-page code{font:12px Consolas,monospace;color:var(--caption)}
+.qa-tag{display:inline-flex;gap:6px;align-items:center;color:var(--caption);font-size:12px;white-space:nowrap}
+.qa-tag::before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}
+.qa-tag.completed{color:var(--pass-ink)}
+.qa-tag.running{color:var(--focus-ink)}
+.qa-page .qa-alert,.qa-tag.failed{color:var(--error-ink)}
+.qa-proof{padding:20px 24px;overflow-wrap:anywhere}
+.qa-proof h2{font-size:19px;margin-top:3px}
+.qa-proof p{margin:9px 0 15px}
+.qa-stamp{gap:12px;justify-content:flex-start;background:var(--paper);color:var(--secondary);padding:11px 13px;font-size:12px;border-radius:6px;flex-wrap:wrap}
+.qa-stamp code{margin-left:auto}
+.qa-proof ul{margin:10px 0;padding:0;list-style:none}
+.qa-proof li{display:grid;grid-template-columns:54px 1fr auto;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--divider);font-size:13px}
+.qa-proof li small{display:block;font-size:12px;margin-top:2px;white-space:pre-wrap}
+.qa-proof .qa-files{margin-top:2px;padding-left:0;border-color:transparent;color:var(--shell-accent)}
+.qa-defects{margin-top:18px;padding:19px 24px 8px}
+.qa-defects header,.qa-defects p{margin-bottom:15px}
+.qa-defect{border-top:1px solid var(--divider)}
+.qa-defect summary{display:flex;align-items:center;gap:18px;cursor:pointer;padding:14px 0;font-size:13px}
+.qa-defect summary::before{content:'›';font-size:18px;line-height:1}
+.qa-defect[open] summary::before{transform:rotate(90deg)}
+.qa-defect summary b{flex:1;overflow-wrap:anywhere}
+.qa-actors{font-size:12px;color:var(--caption)}
+.qa-defect dl{display:grid;grid-template-columns:86px 1fr;gap:7px;margin:0 0 15px;background:var(--paper);padding:15px;border-radius:7px;font-size:13px;line-height:1.6}
+.qa-defect dt{color:var(--caption)}
+.qa-defect dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:1150px){.qa-gate{flex-wrap:wrap}.qa-proof{padding:16px}.qa-actors{display:none}}
+
+.qa-proof li summary{cursor:pointer;list-style:none}
+.qa-proof li summary span,.qa-extra{margin-left:12px;color:var(--caption);font-size:12px}
+.qa-proof li summary span{color:var(--shell-accent)}
+.qa-proof li summary span::after{content:'⌄';margin-left:5px}
+.qa-proof li details[open] summary span::after{content:'⌃'}
+.qa-proof li details small{margin-top:7px}
+.qa-inspect nav{align-self:start;gap:5px}
+.qa-inspect .qa-node{min-height:46px}
+.qa-inspect .qa-node[aria-current]{box-shadow:inset 3px 0 var(--shell-accent);background:var(--focus-wash)}

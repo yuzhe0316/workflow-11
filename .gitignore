@@ -31,3 +31,6 @@ data/
 *deepseek-key*
 *api-key*
 secrets/
+.taste-skill/
+/dist/
+/.desktop-cache/

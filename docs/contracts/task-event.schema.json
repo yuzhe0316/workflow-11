@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://workflow-11.local/contracts/task-event.schema.json",
+  "title": "任务事件契约",
+  "description": "B03 按 (run_id, seq) 唯一持久化；回放按 seq 顺序应用 task.state 重算任务快照。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["seq", "type", "payload", "created_at"],
+  "properties": {
+    "run_id": { "type": "string", "maxLength": 100 },
+    "seq": { "type": "integer", "minimum": 1 },
+    "type": {
+      "type": "string",
+      "enum": [
+        "plan.created",
+        "task.state",
+        "task.blocked",
+        "task.dispatched",
+        "task.execution_failed",
+        "task.retry",
+        "task.failed",
+        "task.accepted",
+        "task.interrupted",
+        "task.technical_recovered",
+        "gate.checked",
+        "model.call",
+        "message.queued",
+        "message.applied",
+        "message.replied",
+        "message.reply_rejected",
+        "checkpoint.saved",
+        "decision.selected",
+        "join.completed",
+        "run.finished",
+        "run.recovered"
+      ]
+    },
+    "task_id": { "type": ["string", "null"], "maxLength": 64 },
+    "payload": { "type": "object" },
+    "created_at": { "type": "string", "maxLength": 100 }
+  }
+}

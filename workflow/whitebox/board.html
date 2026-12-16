@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>需求看板</title>
+<style>
+body{margin:5vh auto;padding:0 5%;max-width:960px;background:#eef3f1;color:#163b35;font:16px/1.6 system-ui}
+h1,p{overflow-wrap:anywhere}small{color:#426b65}form,nav,article{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:16px 0}
+article{background:white;padding:18px;border-radius:14px}article div,input{flex:1;min-width:160px;overflow-wrap:anywhere}
+button,input,select{padding:10px;border:1px solid #c2d7cd;border-radius:9px;font:inherit;background:white}
+button{background:#14594e;color:white;cursor:pointer}p{margin:4px 0}article.done strong{text-decoration:line-through}
+</style>
+<small>PROJECT / 需求看板</small><h1></h1>
+<form><input name="task" placeholder="需求标题" aria-label="需求标题" maxlength="120" required>
+<input name="criteria" aria-label="验收条件" placeholder="验收条件"><select aria-label="优先级" name="priority"><option value="high">高</option><option value="medium" selected>中</option><option value="low">低</option></select><button>＋ 添加</button></form>
+<nav><select id="filter" aria-label="状态"><option value="">全部状态</option><option value="open">待完成</option><option value="done">已完成</option></select>
+<select id="rank" aria-label="筛选优先级"><option value="">全部优先级</option><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select><output></output></nav>
+<main></main>
+<script type="application/json" id="spec"><!--SPEC--></script>
+<script>
+const $=s=>document.querySelector(s), spec=JSON.parse($('#spec').textContent), key='board:'+location.pathname
+$('h1').textContent=spec.title.replace(/ · 设计规格$/, "")
+let rows=spec.requirements.map(r=>({...r,done:false}))
+try{rows=JSON.parse(localStorage.getItem(key))||rows}catch{}
+function draw(){
+  $('output').textContent='已完成 '+rows.filter(r=>r.done).length+' / '+rows.length+' · 高 '+rows.filter(r=>r.priority==='high').length+' · 中 '+rows.filter(r=>r.priority==='medium').length+' · 低 '+rows.filter(r=>r.priority==='low').length
+  $('main').replaceChildren()
+  for(const r of rows){
+    if($('#filter').value && $('#filter').value!==(r.done?'done':'open')) continue
+    if($('#rank').value && $('#rank').value!==r.priority) continue
+    const card=document.createElement('article')
+    card.classList.toggle('done',r.done)
+    card.innerHTML='<div><small></small><br><strong></strong><p></p></div><button></button>'
+    card.querySelector('small').textContent=r.id+' · '+({high:'高',medium:'中',low:'低'})[r.priority]+'优先级'+(r.updated_at?' · '+new Date(r.updated_at).toLocaleString():'')
+    card.querySelector('strong').textContent=r.title
+    card.querySelector('p').textContent=r.acceptance
+    const btn=card.querySelector('button')
+    btn.textContent=r.done?'重新打开':'标记完成'
+    btn.onclick=()=>{r.done=!r.done;r.updated_at=new Date().toISOString();save()}
+    $('main').append(card)
+  }
+  if(!$('main').children.length) $('main').textContent='当前筛选条件下没有需求'
+}
+function save(){draw();try{localStorage.setItem(key,JSON.stringify(rows))}catch{alert('浏览器无法保存，刷新后更改会丢失')}}
+$('form').onsubmit=e=>{
+  e.preventDefault()
+  const f=e.target.elements,title=f.task.value.trim()
+  if(!title)return alert('请输入需求标题')
+  rows.push({id:'REQ-'+String(rows.length+1).padStart(3,'0'),title,acceptance:f.criteria.value,priority:f.priority.value,done:false})
+  e.target.reset();$('#filter').value=$('#rank').value='';save()
+}
+$('#filter').onchange=$('#rank').onchange=draw
+draw()
+</script></html>

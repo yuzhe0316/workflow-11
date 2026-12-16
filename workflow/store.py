@@ -27,6 +27,7 @@ import json
 import logging
 from pathlib import Path
 import sqlite3
+import time
 
 from . import events as event_lib
 
@@ -234,6 +235,31 @@ class RunStore:
                 yield conn
         finally:
             conn.close()
+
+    @contextmanager
+    def _write_connection(self):
+        """写事务连接；只对 WAL 切换瞬间偶发的只读误判做有限重试。
+
+        语义与 `_connection()` 相同，仍然以 `BEGIN IMMEDIATE` 开启事务；重试只发生在
+        连接初始化阶段，事务内部的版本冲突、序号缺口等错误照常抛出。
+        """
+        for attempt in range(6):
+            conn = sqlite3.connect(self.path, timeout=10)
+            try:
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                conn.close()
+                if "readonly" not in str(exc).lower() or attempt == 5:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
+                continue
+            try:
+                with conn:
+                    yield conn
+                return
+            finally:
+                conn.close()
 
     # ------------------------------------------------------------ 读取（兼容）
 
@@ -471,8 +497,7 @@ class RunStore:
         encoded_snapshot = _encode(snapshot)
         encoded_event = _encode(event)
 
-        with self._connection() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_connection() as conn:
             # 幂等：同一 command_id 已受理过就不再产生新事件（同 action 直接拒绝重复写）。
             if command_id is not None:
                 existing = conn.execute(
