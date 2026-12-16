@@ -11,6 +11,7 @@ from html import escape
 
 from . import content, handlers, nodes
 from .browser_checks import INSTRUCTIONS, browser_plan, cases_for
+from .repair_edits import apply_edits, same_source
 from .engine import WhiteboxError
 from .web_contract import embedded_assets, inspect_markup, wants_single_file
 from ..provider import supports_web_generation
@@ -201,7 +202,14 @@ def run_node(engine, state, node_id):
                 else:
                     prompt += "仅返回 summary、markup、style、logic 四个字符串，各不超过 1500 字。不加其他字段。"
             elif role in FILES:
-                prompt += ("只返回 summary 和 code 两个字符串。宿主负责组装最终 HTML，包括单文件内联打包。"
+                if node_id == "review":
+                    prompt += ('优先返回 summary 和 edits 数组，只修改当前文件中与问题有关的片段。'
+                               '格式 {"summary":"说明","edits":[{"before":"当前文件唯一连续原文","after":"替换内容"}]}。'
+                               '所有 before 均从当前原文逐字复制，包含必要上下文，彼此不能重叠。'
+                               '若无法精确定位，改用 summary 与 code 两个字符串，code 写完整新文件。两种格式只能选一种。')
+                else:
+                    prompt += "只返回 summary 和 code 两个字符串。"
+                prompt += ("宿主负责组装最终 HTML，包括单文件内联打包。"
                            "分工时始终独立返回 HTML 正文片段、纯 CSS 或纯 JS，不得把其他文件并入 code。"
                            "遵循共同的组件与状态约定，交付可直接使用的成品，禁用占位按钮与假数据反馈。"
                            "资源仅限本地，禁止内联事件、内联样式属性、外部字体、eval 和网络请求。")
@@ -225,6 +233,10 @@ def run_node(engine, state, node_id):
             def work():
                 result = call()
                 data = result["data"]
+                if node_id == "review" and role in FILES and isinstance(data, dict) and "edits" in data:
+                    if "code" in data:
+                        raise ValueError("不能同时提交完整文件和局部返修")
+                    data = dict(data, code=apply_edits(payload["sources"][role], data["edits"], MAX_FILE_CHARS))
                 _validate_job(node_id, role, data)
                 return {**data, "_model": result["model"], "_usage": result.get("usage", {})}
             return dict(role=role, label=label, instruction=prompt, context=payload, work=work, **meta)
@@ -445,7 +457,15 @@ def _static_draft(state):
     return files, reused
 
 
-def repair(state, jobs, findings, *, draft=None):
+def _bound_ids(logic):
+    return set(re.findall(r"""getElementById\(\s*['"]([a-zA-Z][a-zA-Z0-9_-]*)['"]\s*\)""", logic))
+
+
+def _revision(files):
+    return tuple(sha256(files[key].replace("\r\n", "\n").encode()).digest() for key in FILES)
+
+
+def repair(state, jobs, findings, *, draft=None, seen=None):
     """按文件合并返修，同一文件只有一名写入者。统一回归通过后才替换本轮源码。"""
     owners = {d["file"] for d in findings}
     updated, records = dict(draft or state["sources"]), {}
@@ -466,8 +486,7 @@ def repair(state, jobs, findings, *, draft=None):
                 for d in state.get("defects", []) if d["file"] == name and d["id"] not in owned
                 and d["status"] == "closed"][-32:]
             if name == "markup":
-                assignment["logic_ids"] = sorted(set(re.findall(
-                    r"""getElementById\(\s*['"]([a-zA-Z][a-zA-Z0-9_-]*)['"]\s*\)""", updated["logic"])))
+                assignment["logic_ids"] = sorted(_bound_ids(updated["logic"]))
                 # A rejected revision may have deleted a required id while resolving a
                 # visual issue. Feed back the lost contract, never install the rejected code.
                 for row in reversed(state.get("agent_runs", [])):
@@ -484,7 +503,7 @@ def repair(state, jobs, findings, *, draft=None):
                                   hidden_required_ids=report.get("hidden_required_ids", []),
                                   violations=report["violations"])
             requests.append((name, ROLES[name]+"返修",
-                             f"仅修正 {name} 的 findings，code 返回该文件完整新内容。"
+                             f"仅修正 {name} 的 findings，避免改动无关代码。"
                              "markup 只能写 body 内部片段，样式和 JS 独立。保留其他功能及接口。"
                              "对照当前代码与上轮意见验证修复结果，不能只改注释。兼顾同文件 preserve 已通过的行为。"
                              "错误提示应随输入状态变化，区分编辑中、提交或失焦、修正恢复，避免提前报错或常驻提示。"
@@ -501,13 +520,32 @@ def repair(state, jobs, findings, *, draft=None):
                 role = record["role"]
                 updated[role] = text(record["output"]["code"], MAX_FILE_CHARS)
                 records[role] = record
+                if draft is None and same_source(updated[role], state["sources"][role]):
+                    stuck = [d for d in findings if d["file"] == role]
+                    for d in stuck:
+                        d["fix_attempts"] = d.get("fix_attempts", 0) + 1
+                    ids = "、".join(d["id"] for d in stuck)
+                    raise WhiteboxError(f"{FILES[role]} 返修未改变源码（{ids}），已停止重复调用。"
+                                        "请补充复现步骤或调整负责模型后重试。", 409, "review_stalled")
                 if role == "markup":
                     contract = inspect_markup(state["spec"], updated[role])
                     if "issue" in contract:
                         raise ValueError(contract["issue"])
+    if seen is not None and _revision(updated) in seen:
+        raise WhiteboxError("返修返回本轮已经检查过的版本，已保留上一次源码。请补充具体复现步骤后重试。",
+                            409, "review_stalled")
     checks = [check_dom(state["spec"], updated), check_logic(updated)]
-    if draft is not None and "markup" in records:
-        lost = set(inspect_markup(state["spec"], draft["markup"])["ids"]) - set(checks[0]["ids"])
+    if "markup" in records:
+        baseline = draft or state["sources"]
+        prior_ids = set(inspect_markup(state["spec"], baseline["markup"])["ids"])
+        if draft is None:
+            # WB09 may remove obsolete presentation elements, but must preserve
+            # the existing event bindings and the actions prepared at WB08.
+            bound = _bound_ids(updated["logic"])
+            for probe in (state.get("browser_plan") or {}).get("probes", []):
+                bound.update(step["id"] for step in [*probe["steps"], probe["expect"]])
+            prior_ids &= bound
+        lost = prior_ids - set(checks[0]["ids"])
         if lost:
             raise ValueError("返修移除了原有页面入口：" + ", ".join(sorted(lost))[:400])
     if state.get("single_file") or (draft is not None and wants_single_file(state["spec"])):
@@ -697,8 +735,18 @@ def _verify_previous(engine, state, reports, previous, reported, hashes):
             continue
         d["verify_agent_id"] = record["actor_id"]
         if item.get("passed") is False:
-            reason = item.get("reason")
-            _open(d, text(reason, 500) if reason else "原审查席未通过")
+            # An unsupported rejection must not force another rewrite of a file
+            # whose other tickets already passed. Ask only this seat for proof.
+            try:
+                reason = text(item.get("reason"), 500)
+                quote = text(item.get("evidence"), 2000)
+                if len(quote) < 6 or quote not in state["sources"][key]:
+                    raise ValueError
+            except ValueError:
+                _open(d, "否决缺少当前文件的连续原文或复现说明，仅重试证据核对")
+                continue
+            _open(d, reason)
+            d["rejection_evidence"] = quote[:300]
             d["reported_sha256"] = hashes[key]
             reported.add(ticket)
             continue
@@ -751,7 +799,8 @@ def _review_batches(state, jobs, previous, *, allow_findings):
                           f"本次 rechecks 只能依次返回 {'、'.join(i['id'] for i in assigned)}，"
                           f"严格共 {len(assigned)} 项，每个编号恰好一次，不可跨批补答。"
                           '格式 {"id":"对应编号","passed":true,"reason":"简短说明","evidence":"本文件原样连续摘录6至300字符"}。'
-                          "未解决时 passed 为 false。只返回 summary、rechecks、findings。" + scope)
+                          "未解决时 passed 为 false，也必须逐字引用当前文件的连续原文，不得拼接、删换行或引用旧版。"
+                          "reason 说明触发步骤、实际结果与验收条件的差异。只返回 summary、rechecks、findings。" + scope)
             else:
                 prompt = (f"全量审查{label}。{AUDIT_SCOPE[seat]}只静态读代码，不声称执行过。当前没有待复验事项，只返回 "
                           "summary、rechecks=[]、findings。按实际用户操作推演事件和结果，对照冻结验收条件。"
@@ -808,9 +857,16 @@ def review(engine, state, jobs, write_sources, artifact, finish):
     state.pop("review_hash", None)
     state["review"] = dict(verdict="blocked", summary="待完成逐项复验")
     audits, verify_rounds = 0, 0
+    seen = set()
+
+    def revise(tickets):
+        updated, _checks = repair(state, jobs, tickets, seen=seen)
+        write_sources(updated)
+
     # A review can contain at most three independent full-source audits and two
     # verification rounds per attempt. Recheck calls never add tickets to the frozen set.
     for turn in range(12):
+        seen.add(_revision(state["sources"]))
         hashes = _file_hashes(state)
         previous = []
         for d in defects:
@@ -824,8 +880,7 @@ def review(engine, state, jobs, write_sources, artifact, finish):
             # these exact bytes. A new verdict needs a new candidate first.
             unchanged = [d for d in previous if d.get("reported_sha256") == hashes[d["file"]]]
             if unchanged and turn == 0:
-                updated, _checks = repair(state, jobs, unchanged)
-                write_sources(updated)
+                revise(unchanged)
                 continue
             verify_rounds += 1
             reports = _review_batches(state, jobs, previous, allow_findings=False)
@@ -846,8 +901,7 @@ def review(engine, state, jobs, write_sources, artifact, finish):
             # Only an explicit failed recheck or a missing effective repair changes files.
             repairs = [d for d in pending if d["id"] in reported]
             if repairs:
-                updated, _checks = repair(state, jobs, repairs)
-                write_sources(updated)
+                revise(repairs)
             continue
 
         if audits >= MAX_REVIEW_AUDITS:
@@ -872,8 +926,8 @@ def review(engine, state, jobs, write_sources, artifact, finish):
             return
         tickets = "、".join(d["id"] for d in pending)
         state["review"]["summary"] = f"全量审查发现 {len(pending)} 条待返修（{tickets}）"
-        updated, _checks = repair(state, jobs, pending)
-        write_sources(updated)
+        revise(pending)
+    raise WhiteboxError("本轮审查未收敛，已保留缺陷记录并暂停发布", 409, "review_blocked")
 
 
 def node_attempt(state):

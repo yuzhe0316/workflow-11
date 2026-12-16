@@ -89,9 +89,31 @@ class Mixed(Scripted):
                     assert role == "technology" and ticket == "D3"
                     reply = (dict(proof(ticket, "b.title='数字加一'"), reason="已有加一提示")
                              if "b.title" in sources["logic"]
-                             else dict(id=ticket, passed=False, reason="仍未说明按钮动作"))
+                             else dict(id=ticket, passed=False, reason="仍未说明按钮动作",
+                                       evidence="b.onclick=()=>b.textContent=++n"))
                 result["rechecks"].append(reply)
         return dict(model="scripted", data=result)
+
+
+class LocalEdits(Scripted):
+    def __init__(self, cycle=False):
+        self.repairs = self.rechecks = 0
+        self.cycle = cycle
+
+    def generate(self, role, prompt, payload, tier):
+        out = super().generate(role, prompt, payload, tier)
+        data = out["data"]
+        if payload["node"] == "review" and role == "logic":
+            self.repairs += 1
+            before, after = ("let n = 0;", CLICK) if self.repairs == 1 else (CLICK, "let n = 0;")
+            data.pop("code")
+            data["edits"] = [dict(before=before, after=after)]
+        elif payload["node"] == "review" and role == "technology" and payload["previous"]:
+            self.rechecks += 1
+            if self.rechecks == 1:
+                data["rechecks"] = [dict(id="D1", passed=False, reason="点击无效果",
+                                          evidence=CLICK if self.cycle else "invented()")]
+        return out
 
 
 class Ambiguous(Scripted):
@@ -162,8 +184,21 @@ with tempfile.TemporaryDirectory() as folder:
     fork = engine.create_run("迭代", "", variant="custom", source_id=run["id"], revision="修改样式")
     fork = engine.run_all(fork["id"])
     assert fork["status"]=="failed" and fork["stage"]=="review" and not fork["package"], fork["error"]
-    assert len(fork["defects"]) == 1 and fork["defects"][0]["fix_attempts"] == 2
+    assert len(fork["defects"]) == 1 and fork["defects"][0]["fix_attempts"] == 1
+    assert "未改变源码" in fork["error"]
+    assert not any(a["context"].get("mode") == "verify" for a in fork["agent_runs"])
     assert fork["defects"][0]["status"] == "open"
+
+    provider = LocalEdits()
+    partial = engine.run_all(engine.create_run("局部替换", "", variant="custom", source_id=run["id"])["id"])
+    assert partial["status"] == "completed", partial["error"]
+    assert provider.repairs == 1 and provider.rechecks == 2
+    assert partial["sources"]["logic"] == CLICK
+    provider = LocalEdits(cycle=True)
+    cycle = engine.run_all(engine.create_run("拒绝循环", "", variant="custom", source_id=run["id"])["id"])
+    assert cycle["status"] == "failed" and "已经检查过" in cycle["error"], cycle["error"]
+    assert cycle["sources"]["logic"] == CLICK and not cycle["package"]
+    assert provider.repairs == 2 and provider.rechecks == 1
 
     provider = Mixed()
     mixed = engine.run_all(engine.create_run("多问题", "", variant="custom", source_id=run["id"])["id"])

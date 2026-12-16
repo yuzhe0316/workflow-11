@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workflow.whitebox.custom import (
     _collect_findings, _file_hashes, _proof_snippet, restart_review_cycle, review,
 )
+from workflow.whitebox.repair_edits import apply_edits, same_source
 
 
 CLICK = "let n=0;\r\nconst b=document.getElementById('add');b.onclick=()=>b.textContent=++n;"
@@ -181,7 +182,29 @@ def evidence_regression():
             raise AssertionError("不可定位的证据必须被拒绝")
 
 
+def edit_regression():
+    original = "left\r\nmiddle\r\nright"
+    # Both replacements are resolved against the original, not against
+    # another replacement's output. Reversing the order is harmless.
+    swaps = [dict(before="right", after="left"), dict(before="left", after="right")]
+    assert apply_edits(original, swaps, 100) == "right\r\nmiddle\r\nleft"
+    assert same_source(original, original.replace("\r\n", "\n"))
+    assert not same_source("a b", "ab")
+    for invalid in (
+        [], [dict(before="missing", after="")], [dict(before="\r\n", after="\n")],
+        [dict(before="id", after=""), dict(before="middle", after="x")],
+        [dict(before="left", after="x", path="../foo")], [dict(before="left", after="x"*99)],
+        [dict(before="l", after="x")], [dict(before="right", after=None)],
+    ):
+        try:
+            apply_edits(original, invalid, 100)
+        except ValueError:
+            continue
+        raise AssertionError("无效局部替换未被拦截")
+
+
 if __name__ == "__main__":
+    edit_regression()
     collector_regression()
     frozen_recheck_regression()
     restart_regression()

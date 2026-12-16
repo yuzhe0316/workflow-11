@@ -93,6 +93,7 @@ export function qualityPage(run,state,e){
           <button type="button" data-wb-open-node="${e(active.id)}">执行日志 ↗</button></header>
         <p class="${active.error?'qa-alert':''}">${e(active.error||active.summary||'等待执行。完成后可在这里检查交接记录与产物。')}</p>
         ${active.status==='failed'&&!run.replay&&run.allowed_actions?.includes('retry')?`<button class="qa-retry" data-action="retry" ${state.busy?'disabled':''}>重试这个节点</button>`:''}
+        ${run.variant==='custom'&&active.id==='review'&&active.status==='failed'&&!run.replay&&run.allowed_actions?.includes('retry')?`<button class="qa-retry" data-feedback-retry ${state.busy?'disabled':''}>补充反馈并重试</button>`:''}
         ${group?.passed?`<div class="qa-stamp" title="${e(group.digest)}">交接校验通过<span>${group.inputs} 份输入 · ${group.files} 份在用文件</span><code>SHA-256 ${e(group.digest.slice(0,12))}</code></div>`:
           active.inherited_from?'<p>沿用原项目已核对的方案文件。</p>':active.status==='completed'?'<p>历史记录未保存交接摘要。</p>':''}
         ${items.length?`<ul>${items.map(evidenceRow).join('')}</ul>`:''}

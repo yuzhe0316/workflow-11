@@ -132,6 +132,32 @@ async function inspect(browser, {files, ids}, width, probe) {
       ensure(page.url().split('#')[0] === origin + 'index.html', '页面发生意外跳转');
       row.overflow_px = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       if (row.overflow_px > 1) fail('页面水平溢出 ' + row.overflow_px + 'px');
+      // Grid columns can collapse inside a form even when the page has no scrollbar.
+      row.collapsed_inputs = await page.evaluate(() => {
+        const issues = [];
+        for (const el of document.querySelectorAll('input, textarea')) {
+          if (!['text','search','url','email','tel','textarea'].includes(el.type) || el.maxLength === 1 ||
+              el.closest('[hidden],[inert],[aria-hidden="true"]') ||
+              !el.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) continue;
+          const rect = el.getBoundingClientRect(), css = getComputedStyle(el);
+          if (rect.height < 12 || rect.right <= 0 || rect.left >= innerWidth ||
+              css.clipPath !== 'none' || css.clip !== 'auto') continue;
+          const available = Math.max(0, el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight));
+          const em = parseFloat(css.fontSize);
+          if (available >= 1.5 * em) continue;
+          let overflow = 0;
+          for (let node = el.parentElement; node; node = node.parentElement) {
+            if (!node.matches('form,fieldset') || !node.clientWidth) continue;
+            const box = node.getBoundingClientRect();
+            overflow = Math.max(overflow, box.left - rect.left, rect.right - box.right);
+          }
+          if (available < 0.6 * em || (overflow > 4 && el.value.length > 3))
+            issues.push({id:el.id || el.name, content_px:Math.round(available), overflow_px:Math.round(overflow)});
+        }
+        return issues;
+      });
+      for (const el of row.collapsed_inputs)
+        fail('输入框 #' + el.id + ' 可输入宽度仅 ' + el.content_px + 'px，超出表单 ' + el.overflow_px + 'px');
       if (!probe) {
         row.dom = {};
         for (const [ref, id] of ids) {

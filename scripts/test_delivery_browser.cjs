@@ -32,8 +32,17 @@ function run(expected) {
   return report;
 }
 try {
+  files['solution/index.html'] += '<form style="width:100px"><input hidden style="width:1px">' +
+    '<input style="opacity:0;width:3px"><input maxlength="1" style="width:8px"><input type="color" style="width:6px"></form>';
   pack();
   assert.match(run(true).scope, /未实测交互/);
+  const original = files['solution/index.html'];
+  files['solution/index.html'] += '<form style="width:100px;display:grid;grid-template-columns:96px 1fr">' +
+    '<label>背景色</label><input id="bg-text" value="#ffffff" style="width:24px;padding:8px;box-sizing:border-box"></form>';
+  pack();
+  assert.ok(run(false).layouts.every(row => row.overflow_px === 0 && row.collapsed_inputs.length === 1 &&
+    row.collapsed_inputs[0].id === 'bg-text' && row.collapsed_inputs[0].overflow_px > 4));
+  files['solution/index.html'] = original;
   fs.appendFileSync(manifest, '0'.repeat(64) + '  solution/../outside\n');
   assert.match(run(false).error, /清单路径/);
   pack();
