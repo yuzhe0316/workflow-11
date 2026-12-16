@@ -611,6 +611,9 @@ class WhiteboxEngine:
                 failed = next((node for node in state.get("nodes") or [] if node.get("status") == "failed"), None)
                 if failed is None:
                     raise WhiteboxError("当前没有失败节点可重试。", 409, "nothing_to_retry")
+                if state.get("variant") == "custom" and failed["id"] == "review" and note.strip():
+                    from .custom import record_observation
+                    record_observation(self, state, note.strip())
                 failed.update(status="pending", error=None, summary="", checks=[], artifact_ids=[])
                 state.update(status="ready", error=None, stage=failed["id"], node=failed["code"])
                 self._append(state, "node.started", f"重试 {failed['code']} {failed['title']}", {

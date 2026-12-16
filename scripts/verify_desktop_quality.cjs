@@ -12,7 +12,10 @@ function answer(input) {
  if(node==='spec')Object.assign(result,{title:'计数器',requirements:[{title:'点击',acceptance:'数字加一',element:'add'}]});
  if(node==='planning')Object.assign(result,{markup:'按钮',style:'背景',logic:'递增',hours:{markup:1,style:2,logic:3}});
  if(node==='coding')result.code={markup:'<button id="add">0</button>',style:'button{color:blue}',logic:'let n=0;'}[seat];
- if(node==='e2e_test')result.cases=['点击后显示 1'];
+ if(node==='e2e_test'){
+   result.cases=['R1 点击后显示 1'];
+   result.probes=[{requirement_id:'R1',steps:[{op:'click',id:'add'}],expect:{id:'add',kind:'text',contains:'1'}}];
+ }
  if(node==='review'){
    if(seat==='logic')result.code='let n=0;const b=document.getElementById("add");b.onclick=()=>b.textContent=++n;';
    else Object.assign(result,{findings:seat==='technology'&&!input.sources.logic.includes('onclick')?[{file:'logic',requirement_id:'R1',issue:'无点击事件'}]:[],
@@ -157,6 +160,11 @@ try{
  await shot('quality-defects');
  await click('[data-assess=release]');
  await click('.qa-files');await p.waitForURL(/#workflow/);
+ await click('[data-view=delivery]');
+ await click('.wb-case-list summary');
+ assert.match(await q('.wb-case-list').innerText(),/R1 点击后显示 1/);
+ assert.match(await q('.wb-trace-list').innerText(),/静态通过/);
+ await shot('delivery-cases');
  await click('#open-settings'); await settings('appearance');await select('theme','dark');
  await click('#pref-back');await click('[data-view=quality]');
  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1048,720));

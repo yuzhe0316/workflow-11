@@ -36,7 +36,11 @@ class Scripted:
             result.update(code={"markup":'<button id="add">0</button>',"style":"button{color:green}",
                                 "logic":"let n = 0;"}[role])
         elif node == "e2e_test":
-            result.update(cases=["点击后显示 1"])
+            result.update(cases=["R1 点击后显示 1"], probes=[
+                dict(requirement_id="R1", steps=[dict(op="click", id="add")],
+                     expect=dict(id="add", kind="text", contains="1")),
+                dict(requirement_id="R1", steps=[dict(op="eval", id="add")],
+                     expect=dict(id="add", kind="text", contains="2"))])
         elif node == "review":
             if role == "logic":
                 result.update(code=CLICK if not self.block else "let n = 0;")
@@ -137,6 +141,12 @@ with tempfile.TemporaryDirectory() as folder:
         assert json.loads(archive.read("artifacts/defects.json")) == [defect]
         matrix = json.loads(archive.read("artifacts/traceability.json"))
         assert matrix["summary"]["browser_verified"] == 0
+        assert matrix["summary"]["rejected_probes"] == 2
+        assert matrix["summary"]["browser_probes"] == 1
+        assert matrix["requirements"][0]["probe_numbers"] == [1]
+        assert matrix["requirements"][0]["manual_cases"][0] == "R1 点击后显示 1"
+        probe, = json.loads(archive.read("artifacts/browser-checks.json"))["probes"]
+        assert probe["steps"] == [{"op": "click", "id": "add"}]
         assert len(matrix["requirements"][0]["checks"]) == 2
         assert matrix["requirements"][0]["browser_verified"] is False
         assert sha256(archive.read("solution/app.js")).hexdigest() == defect["verified_sha256"]
@@ -172,6 +182,14 @@ with tempfile.TemporaryDirectory() as folder:
     assert all(d["fix_attempts"] == 1 for d in blocked["defects"])
     assert json.loads((engine.root/blocked["id"]/"artifacts/defects.json").read_text(encoding="utf8")) == blocked["defects"]
     provider.retry = True
+    try:
+        engine.command(blocked["id"], "retry", note="R100 style 不存在的需求")
+    except WhiteboxError as exc:
+        assert exc.code == "invalid_observation"
+    else:
+        raise AssertionError("invalid requirement accepted")
+    resumed = engine.command(blocked["id"], "retry", note="复测时按钮递增，请检查当前文件")
+    assert resumed["review_observation"]["note"].startswith("复测")
     retried = engine.run_all(blocked["id"])
     assert retried["status"] == "completed", retried["error"]
     assert [d["id"] for d in retried["defects"]] == [d["id"] for d in blocked["defects"]]

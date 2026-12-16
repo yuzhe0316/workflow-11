@@ -105,6 +105,15 @@
         <label>怎样算完成<textarea name="req_acceptance" rows="4" maxlength="4000" required></textarea></label>
         <div id="edit-conflict" hidden></div>
       </fieldset>
+      <fieldset id="review-target" hidden disabled>
+        <label>关联需求<select name="review_req"></select></label>
+        <label>反馈用途<select name="review_file">
+          <option value="">仅补充复测线索</option>
+          <option value="markup">登记页面结构问题</option>
+          <option value="style">登记布局与样式问题</option>
+          <option value="logic">登记交互逻辑问题</option>
+        </select></label>
+      </fieldset>
       <label id="action-note-label">处理说明 <span id="action-note-hint">选填</span><textarea name="note" id="action-note" rows="4" maxlength="2000" placeholder="记录你的决定或补充信息。"></textarea></label>
       <p class="form-error" data-form-error role="alert" hidden></p>
       <footer class="dialog-actions"><button type="button" class="button button-secondary" data-dialog-close>取消</button><button type="submit" class="button" id="action-submit">提交</button></footer>

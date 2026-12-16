@@ -999,6 +999,9 @@ button.tl-label:hover { background: var(--hover); }
 .wb-trace-list li > span { color: var(--heading); font-weight: 750; font-size: 11.5px; }
 .wb-trace-list li strong { font-size: 12.5px; overflow-wrap: anywhere; }
 .wb-trace-list li small { grid-column: 2 / -1; color: var(--caption); font-size: 10.5px; overflow-wrap: anywhere; }
+.wb-case-list { grid-column: 2 / -1; color: var(--secondary); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.wb-case-list summary { cursor: pointer; color: var(--heading); }
+.wb-case-list p { margin: 6px 0; max-width: 78ch; }
 @media (max-width: 1100px) {
   .wb-rail { grid-template-columns: repeat(10, minmax(108px, 1fr)); }
 }

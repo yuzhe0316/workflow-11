@@ -550,7 +550,9 @@ function whiteboxDeliverables(run) {
   if (run.variant==='custom') checks.splice(2,3,
     ['静态检查', run.phases[6].status==='completed','核对 DOM 入口与脚本语法'],
     ['三席源码复审',run.review?.verdict==='pass',run.review?.summary || '等待审查'],
-    ['浏览器验收',false,'解压打开 solution/index.html，按 README 手动验证']);
+    ['浏览器验收',false,trace.browser_probes
+      ? `${trace.browser_probes} 条交互用例待运行。按交付包内 solution/README.md 独立验收`
+      : '审阅后打开 solution/index.html，按 README 手动验证']);
   const list = checks.map(([label, passed, detail]) => `<li class="${passed ? 'ok' : 'wait'}"><span class="wd-mark" aria-hidden="true">${passed ? '✓' : '·'}</span><div><strong>${escape(label)}</strong><small>${escape(detail)}</small></div></li>`).join('');
   const tools = pkg ? `<div class="wd-tools">
       <a class="button button-small" href="${apiRun(run.id)}/package" download>下载 ZIP ↗</a>
@@ -693,7 +695,7 @@ function verificationFlow(run) {
   const steps = [
     ['需求', summary.requirements ?? array((run.spec || {}).requirements).length],
     ['任务', summary.tasks ?? array(run.work_plan).length],
-    ['测试', testCount],
+    run.variant === 'custom' ? ['待测用例', summary.browser_probes ?? run.browser_plan?.probes?.length ?? '—'] : ['测试', testCount],
     ['检查', summary.checks ?? array(run.checks).length],
     ['产物', summary.artifacts ?? array(run.artifacts).length],
     ['事件', summary.events ?? array(run.events).length],
@@ -702,7 +704,7 @@ function verificationFlow(run) {
   const nodes = steps.map(([label, value], index) => `${index ? '<i class="wb-verify-arrow" aria-hidden="true">→</i>' : ''}<div class="wb-verify-step"><span>${escape(label)}</span><strong>${escape(String(value))}</strong></div>`).join('');
   return panel('验证与追溯链路', `<div class="wb-verify-flow">${nodes}</div>
     <p class="muted-text">点击节点查看产物与检查记录。按需 Web 项目还需在浏览器中验收。</p>`,
-  badge(summary.verified ? `${summary.verified}/${summary.requirements} 条闭合` : '待复验', summary.verified && summary.verified === summary.requirements ? 'good' : 'warn'));
+  badge(summary.verified ? `${summary.verified}/${summary.requirements} ${run.variant==='custom' ? '条静态通过' : '条闭合'}` : '待复验', summary.verified && summary.verified === summary.requirements ? 'good' : 'warn'));
 }
 
 function whiteboxRail(run) {
@@ -849,13 +851,26 @@ function whiteboxInspector(run) {
 function whiteboxTraceabilityPanel(run) {
   const trace = run.traceability || {};
   const summary = trace.summary || {};
-  const rows = array(trace.requirements).map(item => `<li><span>${escape(item.id)}</span><strong>${escape(item.title || '')}</strong><small>${escape((item.tasks || []).join('、'))} · ${escape((item.tests || []).join('、'))} · ${array(item.checks).length} 项检查 · ${array(item.events).length} 条事件</small>${badge(item.verified ? '已验证' : '未闭合', item.verified ? 'good' : 'warn')}</li>`).join('');
+  const web = run.variant === 'custom';
+  const rows = array(trace.requirements).map(item => {
+    const probes = array(item.probe_numbers);
+    const cases = array(item.manual_cases);
+    const detail = web ? `<details class="wb-case-list"><summary>验收条件 · ${cases.length} 条手动步骤 · ${probes.length} 条待测用例</summary>
+      <p>${escape(item.acceptance || '')}</p>
+      ${cases.map(line => `<p>${escape(line)}</p>`).join('')}
+      ${probes.length ? `<p>交互用例编号　${escape(probes.join('、'))}</p>` : ''}
+    </details>` : '';
+    return `<li><span>${escape(item.id)}</span><strong>${escape(item.title || '')}</strong>
+      ${badge(item.verified ? (web ? '静态通过' : '已验证') : '未闭合', item.verified ? 'good' : 'warn')}
+      <small>${escape((item.tasks || []).join('、'))} · ${escape((item.tests || []).join('、'))} · ${array(item.checks).length} 项检查 · ${array(item.events).length} 条事件</small>${detail}</li>`;
+  }).join('');
   return panel('需求到证据的追溯矩阵', `<div class="wb-trace-head">
-      <p>每条需求都能追到任务、检查、产物与事件。按需 Web 项目仅追溯静态证据。</p>
+      <p>${web ? '封存记录只包含静态检查和源码审阅。展开需求查看验收条件，浏览器结果需另行核对。' : '每条需求都能追到任务、检查、产物与事件。'}</p>
+      ${web && summary.rejected_probes ? `<p>${number.format(summary.rejected_probes)} 条交互用例格式不符，请按清单手动复核。</p>` : ''}
       <div class="report-tools"><a class="text-button" href="${apiRun(run.id)}/traceability" download="traceability.json">追溯矩阵 JSON ↓</a><a class="text-button" href="${apiRun(run.id)}/receipt" download="receipt.json">交付回执 JSON ↓</a></div>
     </div>
     <ul class="wb-trace-list">${rows || blank('这条运行还没有追溯矩阵。')}</ul>
-    <p class="muted-text">闭合 ${number.format(summary.verified || 0)} / ${number.format(summary.requirements || 0)} 条需求；任务 ${number.format(summary.tasks || 0)} 个，检查 ${number.format(summary.checks || 0)} 项，产物 ${number.format(summary.artifacts || 0)} 份，事件 ${number.format(summary.events || 0)} 条。</p>`,
+    <p class="muted-text">${web ? '静态通过' : '闭合'} ${number.format(summary.verified || 0)} / ${number.format(summary.requirements || 0)} 条需求，任务 ${number.format(summary.tasks || 0)} 个，检查 ${number.format(summary.checks || 0)} 项，产物 ${number.format(summary.artifacts ?? array(run.artifacts).length)} 份，事件 ${number.format(summary.events ?? array(run.events).length)} 条。</p>`,
     badge(summary.package_verified ? '封存校验已完成' : '待复验', summary.package_verified ? 'good' : 'warn'));
 }
 
@@ -982,7 +997,8 @@ function actionButtons(run) {
     if (isWhitebox(run) && action === 'approve') label = '确认放行下一节点';
     if (isWhitebox(run) && action === 'retry') label = '重试当前节点';
     return `<button class="button ${tone}" data-action="${action}" type="button" ${state.busy ? 'disabled' : ''}>${escape(state.busy && action === state.action ? '处理中…' : label)}</button>`;
-  }).join('')}</div>`;
+  }).join('')}${run.variant==='custom' && run.node==='WB09' && allowed.includes('retry')
+    ? `<button type="button" class="button button-secondary" data-feedback-retry ${state.busy ? 'disabled' : ''}>补充反馈并重试</button>` : ''}</div>`;
 }
 
 function runtimeStrip(run) {
@@ -1685,10 +1701,10 @@ function showNewRun() {
 const describedActions = new Set(['approve', 'return', 'resolve_objection', 'cancel', 'reject', 'request_changes', 'deliver', 'edit_requirement']);
 const resolvable = item => item.status === 'open' && ['fact', 'tradeoff'].includes(item.type);
 
-function showAction(key, seedObjection, rowId) {
+function showAction(key, seedObjection, rowId, feedback = false) {
   const run = state.run;
   if (!run || state.replay || state.busy || !actionSet(run).has(key)) return;
-  if (!describedActions.has(key)) { applyAction(key); return; }
+  if (!feedback && !describedActions.has(key)) { applyAction(key); return; }
   state.action = key;
   state.actionVersion = run.version;
   const title = document.querySelector('#action-title');
@@ -1720,10 +1736,21 @@ function showAction(key, seedObjection, rowId) {
   if (seedObjection && Array.from(picker.options).some(option => option.value === seedObjection)) picker.value = seedObjection;
   const note = document.querySelector('#action-note');
   note.value = '';
-  note.required = false;
+  note.required = feedback;
+  note.maxLength = feedback ? 500 : 2000;
+  const target = document.querySelector('#review-target');
+  target.hidden = target.disabled = !feedback;
+  document.querySelector('#action-note-hint').textContent = feedback ? '将发送给项目所用模型，请勿填写密钥' : '选填';
   note.placeholder = key === 'resolve_objection'
     ? '有补充依据可以写在这里。留空时，此项会保留为待验证。'
     : '可补充你的想法或改动方向。';
+  if (feedback) {
+    title.textContent = '补充反馈并重试审查';
+    note.placeholder = '写下操作、实际结果和预期表现。选择具体文件会新增一条需要复验的问题。';
+    actionForm.elements.review_file.value = '';
+    actionForm.elements.review_req.innerHTML = array(run.spec?.requirements).map(item =>
+      `<option value="${escape(item.id)}">${escape(item.id)} · ${escape(item.title)}</option>`).join('');
+  }
   document.querySelector('#action-submit').textContent = actionLabel;
   formError(actionForm, '');
   actionDialog.showModal();
@@ -1736,7 +1763,8 @@ async function applyAction(key, form = null, candidate = null) {
   const note = String(data?.get('note') || '').trim();
   const objectionId = key === 'resolve_objection' ? data?.get('objection_id') : undefined;
   const payload = { action: key, expected_version: form ? state.actionVersion : run.version, command_id: window.crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` };
-  if (note) payload.note = note;
+  if (data?.get('review_file') && !note) { formError(form, '请填写需要复验的问题。'); return; }
+  if (note) payload.note = data?.get('review_file') ? `${data.get('review_req')} ${data.get('review_file')} ${note}` : note;
   if (backgroundActions.has(key)) payload.background = true;
   if (key === 'pause_after_step') payload.automation_version = run.automation_started_version;
   if (objectionId) payload.objection_id = objectionId;
@@ -2157,6 +2185,7 @@ root.addEventListener('click', event => {
   if (button.hasAttribute('data-new')) showNewRun();
   if (button.hasAttribute('data-refresh')) load();
   if (button.dataset.go) switchView(button.dataset.go);
+  if (button.hasAttribute('data-feedback-retry')) { showAction('retry', null, null, true); return; }
   if (button.dataset.action) showAction(button.dataset.action, button.dataset.objection);
   if (button.dataset.runtimeAction) showAction(button.dataset.runtimeAction);
   if (button.dataset.candidate) applyAction('select_candidate', null, button.dataset.candidate);
