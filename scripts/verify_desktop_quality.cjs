@@ -69,6 +69,22 @@ try{
  await wait('#home-idea');
  assert.equal(await all('#home-mode,#new-run').count(),0);
  await shot('chat-start');
+ const menuView=label=>app.evaluate(({Menu},label)=>{
+   const entry=Menu.getApplicationMenu().items[0].submenu.items.find(item=>item.label===label);
+   entry.click();
+ },label);
+ await menuView('编排内核验证');await p.waitForURL(/\/kernel$/);await wait('#kernel-main');
+ await menuView('项目首页');await p.waitForURL(/#home/);await wait('#home-idea');
+ await click('#toggle-nav');
+ await p.waitForFunction(()=>document.body.classList.contains('desk-hidden'));
+ await click('#toggle-nav');
+ await click('#open-settings');await settings('agents');
+ await wait('[data-ax=star]');
+ await click('[data-ax=star]');
+ await wait('[data-ax=star][aria-pressed=true]');
+ const prefs=await p.evaluate(async()=>await (await fetch('/api/settings/preferences')).json());
+ assert.equal(prefs.agentFavorites.length,1);assert.equal(prefs.sidebarHidden,false);
+ await click('#pref-back');await wait('#home-idea');
  const idea=q('#home-idea');
  await idea.fill('先聊聊计数器的设计思路');await click('.compose-next');
  await wait('.cw-registered');await settings('general');await wait('[data-pref=participation]');

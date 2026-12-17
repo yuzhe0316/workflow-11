@@ -2,6 +2,6 @@
   "name": "heliu-desktop",
   "productName": "合流",
   "description": "合流 · 多智能体软件工程工作台",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "main": "main.cjs"
 }

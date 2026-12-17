@@ -814,16 +814,47 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.wfile.write(content)
 
 
+def default_database():
+    # Both Windows entry points use the desktop workspace, including its sibling
+    # controls database, journal and whitebox/ delivery directory.
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        if not local:
+            raise RuntimeError("缺少当前 Windows 用户数据目录，请使用 --db 明确指定工作区。")
+        return Path(local) / "Heliu" / "Data" / "workflow.sqlite3"
+    return ROOT / "data" / "workflow.sqlite3"
+
+
 def main():
-    parser = argparse.ArgumentParser(description="启动第11组多智能体软件工程工作台。")
+    if os.name == "nt" and len(sys.argv) == 1 and (ROOT / "scripts/launch_desktop.py").is_file():
+        from scripts.launch_desktop import launch
+        launch()
+        return
+    parser = argparse.ArgumentParser(description="合流工作台。Windows 下不带参数启动桌面应用。")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--db", type=Path, default=ROOT / "data" / "workflow.sqlite3")
+    parser.add_argument("--db", type=Path, help="明确指定独立工作区数据库")
     # auto = 有已保存的密钥就用真实模型，没有就退回演示模式（不联网、不花钱）。
     parser.add_argument("--provider", choices=("auto", "demo", "deepseek"), default="auto")
-    parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--web", action="store_true", help="单独运行浏览器调试服务，需先关闭桌面应用")
     args = parser.parse_args()
-    if not (args.desktop and args.port == 0) and not 1 <= args.port <= 65535:
+    if not ((args.desktop or args.web) and args.port == 0) and not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
+    args.db = args.db or default_database()
+    args.db.parent.mkdir(parents=True, exist_ok=True)
+    # Recovery during engine initialization can change the run state. Acquire
+    # ownership before touching SQLite, regardless of which client launched us.
+    try:
+        with service_lease(args.db):
+            serve(args)
+    except ServiceAlreadyRunning:
+        if args.desktop:
+            print(json.dumps({"error": "workspace_in_use"}), flush=True)
+        parser.exit(1, "合流工作区已打开。请直接使用已有窗口，切换运行方式前请先退出当前工作台。\n")
+
+
+def serve(args):
     with_key = args.provider == "deepseek"
     env_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if args.provider == "auto":
@@ -850,18 +881,16 @@ def main():
     else:
         provider = DemoProvider()
     model_tiers = getattr(provider, "model_tiers", {})
-    args.db.parent.mkdir(parents=True, exist_ok=True)
     # 数据库文件为 0 字节（被清理/中断留下）会让每次请求都 OperationalError。
-    # 这种情况直接换一个可用文件名，而不是让整个工作台起不来。
+    # 先保留空文件再按原路径初始化，不能静默切换到另一个工作区。
     db_path = args.db
     if db_path.exists() and db_path.stat().st_size == 0:
         backup = db_path.with_name(f"{db_path.name}.empty-{int(time.time())}")
         try:
             db_path.replace(backup)
             print(f"检测到空数据库，已移到 {backup.name}，改为新建。", flush=True)
-        except OSError:
-            db_path = db_path.with_name(f"{db_path.stem}-{int(time.time())}{db_path.suffix}")
-            print(f"空数据库无法移动，改用 {db_path.name}。", flush=True)
+        except OSError as error:
+            raise RuntimeError("工作区数据库无法备份，未切换到其他数据库。请检查目录权限。") from error
     engine = WorkflowEngine(RunStore(db_path), provider)
     # 界面上要显示的是"实际在用哪种模型"，不是启动参数名。
     provider_name = getattr(provider, "mode", "demo")
@@ -870,26 +899,26 @@ def main():
 
     if args.desktop:
         # Private pipes tie the server lifetime to its parent. No secrets in argv.
-        with service_lease(db_path):
-            try:
-                server = start(args.port)
-            except OSError as exc:
-                if getattr(exc, "winerror", None) not in (10048, 10013):
-                    raise
-                server = start(0)
-            with server:
-                server.daemon_threads = False
-                server.desktop_token = secrets.token_hex(32)
-                print(json.dumps({"port": server.server_port, "token": server.desktop_token}), flush=True)
+        try:
+            server = start(args.port)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (10048, 10013):
+                raise
+            server = start(0)
+        with server:
+            server.daemon_threads = False
+            server.desktop_token = secrets.token_hex(32)
+            print(json.dumps({"port": server.server_port, "token": server.desktop_token}), flush=True)
 
-                def until_parent_exits():
-                    sys.stdin.buffer.read(1)
-                    server.shutdown()
+            def until_parent_exits():
+                sys.stdin.buffer.read(1)
+                server.shutdown()
 
-                Thread(target=until_parent_exits, daemon=True, name="desktop-parent").start()
-                server.serve_forever(poll_interval=0.15)
+            Thread(target=until_parent_exits, daemon=True, name="desktop-parent").start()
+            server.serve_forever(poll_interval=0.15)
         return
     with start(args.port) as server:
+        server.daemon_threads = False
         print(f"工作台 http://127.0.0.1:{server.server_port}  |  模型模式 {args.provider}", flush=True)
         try:
             server.serve_forever()

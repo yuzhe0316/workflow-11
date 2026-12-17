@@ -3,7 +3,8 @@
 param([switch]$WithProjects)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$archive = Join-Path $root 'dist\Heliu-win32-x64.zip'
+$version = (Get-Content -LiteralPath (Join-Path $root 'desktop\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+$archive = Join-Path $root "dist\Heliu-$version-win32-x64.zip"
 $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.Substring(0, 12)
 $program = Join-Path $env:LOCALAPPDATA 'Programs\Heliu'
 $build = Join-Path $program $hash

@@ -1549,6 +1549,7 @@ function render({questionNode,agentTask,agentDriver,openProvider,chooseDefault} 
       showProvider();
     };
     import('./workspace.js').then(m=>host.isConnected&&m.mountWorkspace(host,{
+      preferences:shell.pref,savePreferences:shell.save,
       view:state.view,run,api,icon,escape,toast,switchView,updateInfo,openKeyDialog,settings:isSettings(state.view),openProvider,chooseDefault,questionNode,agentTask,agentDriver,replay:!!state.replay,offline:state.info.offline
     })).catch(error=>{
       host.innerHTML='<section class="loading"><h1>面板暂时不可用</h1><p>'+escape(error.message)+'</p><button class="button">重新读取</button></section>';
@@ -1604,6 +1605,7 @@ async function load() {
   const selection = ++runSelection;
   state.error = '';
   const responses = await Promise.allSettled([api('/api/info'), api('/api/runs'),shell.load()]);
+  setSidebar(shell.pref.sidebarHidden===true);
   if (selection !== runSelection) return;
   if (responses[0].status === 'fulfilled') {
     state.info = responses[0].value;
@@ -1925,11 +1927,10 @@ function setSidebar(hidden) {
   document.body.classList.toggle('desk-hidden',hidden);
   navSwitch.setAttribute('aria-expanded',String(!hidden));
 }
-try {setSidebar(localStorage.getItem('heliu.nav')==='hidden');} catch {}
 navSwitch.onclick=()=>{
   const hidden=!document.body.classList.contains('desk-hidden');
   setSidebar(hidden);
-  try {localStorage.setItem('heliu.nav',hidden?'hidden':'open');} catch {}
+  shell.save({sidebarHidden:hidden});
 };
 navigation.addEventListener('click', event => {
   const recent=event.target.closest('[data-recent]');

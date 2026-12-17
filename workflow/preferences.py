@@ -13,8 +13,8 @@ CHOICES = {
     "notifications": ("always", "background", "never"),
     "sendKey": ("modifier", "enter"),
 }
-TOGGLES = {"motion", "sound", "notifyFinish", "notifyReview", "offlineIntro"}
-LISTS = {"archived", "pinned"}
+TOGGLES = {"motion", "sound", "notifyFinish", "notifyReview", "offlineIntro", "sidebarHidden"}
+LISTS = {"archived", "pinned", "agentFavorites"}
 
 
 def preferences(store, patch=None):

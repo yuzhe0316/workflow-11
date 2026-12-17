@@ -26,7 +26,7 @@ function foreground(){
 
 function openView(view) {
   if(!win || win.isDestroyed() || !origin)return;
-  win.loadURL(origin+'/#'+view).catch(()=>{});
+  win.loadURL(origin+(view==='kernel'?'/kernel':'/#'+view)).catch(()=>{});
 }
 
 function menus(){
@@ -41,6 +41,7 @@ function menus(){
       view('项目首页','home','Ctrl+Shift+H'),{type:'separator'},
       view('协作台','team','Ctrl+1'),view('任务网络','dag','Ctrl+2'),view('执行详情','workflow','Ctrl+3'),
       view('交付中心','delivery','Ctrl+4'),{type:'separator'},
+      view('编排内核验证','kernel','Ctrl+Shift+K'),
       {label:'打开本机项目目录',click:()=>shell.openPath(projects)},
       {label:'退出合流',accelerator:'Alt+F4',click:()=>app.quit()}]},
     {label:'编辑',submenu:[
@@ -70,7 +71,7 @@ function launchBackend(){
   fs.mkdirSync(projects,{recursive:true});
   return new Promise((resolve,reject)=>{
     child=spawn(path.join(runtime,'python.exe'),['-X','utf8','app.py','--desktop','--port','18767',
-      '--db',path.join(projects,'workflow.sqlite3'),'--provider','auto'],
+      '--provider','auto'],
       {cwd:backend,windowsHide:true,stdio:['pipe','pipe','pipe'],env});
     const timeout=setTimeout(()=>reject(new Error('启动超时，请检查数据目录是否可以访问。')),60000);
     const reader=createInterface({input:child.stdout});
@@ -94,6 +95,11 @@ function launchBackend(){
       if(ready||!line.startsWith('{'))return;
       let result;
       try{result=JSON.parse(line);}catch{return;}
+      if(result.error==='workspace_in_use'){
+        clearTimeout(timeout);
+        reject(new Error('当前工作区已被占用。请先退出网页调试服务或等待上次关闭完成，然后重新打开合流。'));
+        return;
+      }
       if(!Number.isInteger(result.port)||result.port<1||result.port>65535||!/^[a-f0-9]{64}$/.test(result.token))return;
       ready=true;
       clearTimeout(timeout);

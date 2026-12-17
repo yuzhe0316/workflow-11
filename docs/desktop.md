@@ -1,6 +1,8 @@
 # 合流 Windows 独立应用
 
-完整解压 `Heliu-win32-x64.zip`，双击 `Heliu.exe`。请保留旁边的 `resources` 和 `locales` 等目录。应用内置 Python 和 JavaScript 语法检查环境。使用 Codex 等外部工具前，需在本机安装对应 CLI 并完成登录或密钥配置。
+在源码目录中双击 **启动合流.cmd**，或从项目根目录执行 `python app.py`。首次准备运行环境需要 Python 3.11+ 和网络，后续会复用运行环境并核对桌面资源。修改源码后先退出正在运行的旧版，再从项目目录启动。
+
+完整解压 `Heliu-1.4.2-win32-x64.zip`，双击 `Heliu.exe`。请保留旁边的 `resources` 和 `locales` 等目录。应用内置 Python 和 JavaScript 语法检查环境。使用 Codex 等外部工具前，需在本机安装对应 CLI 并完成登录或密钥配置。
 
 ## 初次使用
 
@@ -20,6 +22,7 @@
 | Ctrl+3 / Ctrl+4 | 查看执行详情或交付中心 |
 | Ctrl+N / Ctrl+Shift+H | 新建对话或返回首页 |
 | Ctrl+K | 搜索项目、任务与需求 |
+| Ctrl+Shift+K | 打开编排内核验证 |
 | Alt | 显示应用菜单，可从「工作台」打开项目目录 |
 | Ctrl+0 / F11 | 重置缩放或切换全屏 |
 
@@ -27,9 +30,9 @@
 
 ## 项目数据
 
-桌面版将项目数据库和产物放在 `%LOCALAPPDATA%\Heliu\Data`，窗口缓存和收藏在 `%LOCALAPPDATA%\Heliu\Profile`。同一 Windows 用户运行不同目录的便携版会使用同一份桌面数据。备份时先关闭程序，再复制 Data 目录。便携压缩包不包含本机项目、服务配置、登录态或 API 密钥。
+项目、产物、服务设置、侧栏偏好和 Agent 收藏都保存在 `%LOCALAPPDATA%\Heliu\Data`，窗口缓存保存在 `%LOCALAPPDATA%\Heliu\Profile`。同一 Windows 账户下，桌面快捷方式、源码启动器和便携版共用工作区。备份时先关闭程序，再复制 Data 目录。便携压缩包不包含本机项目、服务配置、登录态或 API 密钥。
 
-从源码安装时可在首次启动前指定 `-WithProjects`。安装脚本只在桌面数据目录不存在时复制 `data/workflow.sqlite3` 的一致性快照及对应白盒项目产物，检查数据库和已验证交付包的摘要。请等网页端执行结束后再复制。之后两端各自保存，修改不会自动同步。新服务设置和密钥不会随项目复制，已有的用户级 CLI 登录、环境变量和旧版 DeepSeek 用户设置仍按本机配置生效。
+如需调试网页，退出桌面应用后运行 `python app.py --web`。调试服务和桌面应用共用工作区，同一时间由一个进程持有，结束调试后用 Ctrl+C 关闭。仓库里的旧数据库不会自动覆盖当前工作区。仅在首次安装且桌面数据目录尚不存在时，可以给安装脚本加 `-WithProjects` 导入旧库快照和项目产物，服务设置与密钥不随旧库复制。
 
 ## 从源码构建
 
@@ -39,7 +42,8 @@
 python -X utf8 scripts/build_desktop.py --runtime
 python -X utf8 scripts/verify_model_discovery.py
 python -X utf8 scripts/verify_desktop.py --app-dir dist\Heliu-win32-x64
-.\scripts\install_desktop.ps1 -WithProjects
+python -X utf8 scripts/verify_workspace_switch.py
+.\scripts\install_desktop.ps1
 ```
 
-如需从空工作区开始，省略 `-WithProjects`。安装脚本将程序解压到当前用户的 `%LOCALAPPDATA%\Programs\Heliu` 下，并创建「合流」桌面快捷方式。更新时先关闭合流，再使用新包重新安装。卸载时可移除快捷方式和对应的程序目录，项目数据独立保留。
+安装脚本将程序解压到当前用户的 `%LOCALAPPDATA%\Programs\Heliu` 下，并创建「合流」桌面快捷方式。更新时先关闭合流，再使用新包重新安装。卸载时可移除快捷方式和对应的程序目录，项目数据独立保留。

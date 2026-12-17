@@ -7,10 +7,6 @@ const instructions={
   cloud:'下载后先查看交接内容，按需在对应平台手动导入项目或粘贴任务说明。',
   office:'复制任务说明给助手。发送前请检查项目资料，不需要上传源码。'
 };
-function loadFavorites(){
-  try {return new Set(JSON.parse(localStorage.getItem('heliu.favorites')||'[]'));}
-  catch {return new Set();}
-}
 const badge=a=>a.driver?'可绑定':a.detected?'已发现':a.category==='native'?'未发现':a.category==='terminal'?(a.command?'手动启动':'桌面应用'):a.category==='acp'?'编辑器':'外部协作';
 // Use local brand marks with their supplied colors. Unlisted tools fall back to initials.
 const marks=new Set('claude codex pi opencode gemini cursor antigravity kimi hermes amp cline codebuddy deepseek-harness devin github-copilot goose grok junie kilo kiro minimax mistral-vibe openclaw qoder qwen trae snowflake-cortex poolside figma-make lovable openhands replit v0 workbuddy doubao yuanbao coze skywork flowith manus youmind'.split(' '));
@@ -24,7 +20,7 @@ export async function mountAccess(host,ctx){
   const {run,api,escape:e,icon,toast,switchView,replay}=ctx;
   const $=s=>host.querySelector(s);
   const content=$('.cw-content'),err=$('.cw-error'),reload=$('[data-do=refresh]');
-  const favorites=loadFavorites();
+  const favorites=new Set(ctx.preferences.agentFavorites||[]);
   const tasks=run?.work_plan?.length?run.work_plan:run?.plan?.tasks||[];
   const base=run&&!replay?'/api/runs/'+encodeURIComponent(run.id):'';
   let task=ctx.agentTask||'', category='native', term='', current='', items=[], terminal=false, revision=0;
@@ -46,7 +42,7 @@ export async function mountAccess(host,ctx){
     const chosen=rows.find(a=>a.id===current)||rows[0];
     current=chosen?.id||'';
     $('.ax-info').textContent=query?('全部分类中有 '+rows.length+' 个匹配项'):category==='native'?
-      '本机发现 '+items.filter(a=>a.detected).length+' 个 · 可绑定 '+items.filter(a=>a.driver).length+' 个 · 检测不会启动程序':category==='fav'?'收藏保存在当前浏览器':instructions[category];
+      '本机发现 '+items.filter(a=>a.detected).length+' 个 · 可绑定 '+items.filter(a=>a.driver).length+' 个 · 检测不会启动程序':category==='fav'?'收藏保存在本机工作区':instructions[category];
     $('.ax-items').innerHTML=rows.map(a=>`<button data-agent-id="${e(a.id)}" aria-pressed="${current===a.id}">
       <span class="ax-monogram" aria-hidden="true">${agentMark(a,e)}</span><span class="ax-name">${e(a.name)}<small>${e(a.command||groups[a.category])}</small></span>
       <span class="ax-status ${a.detected?'found':''}">${badge(a)}</span></button>`).join('')||'<p class="cw-empty">暂无工具。试试搜索名称或切换分类。</p>';
@@ -137,8 +133,12 @@ export async function mountAccess(host,ctx){
     fail();
     try{
       if(ax==='star'){
+        b.disabled=true;
         if(favorites.has(a.id))favorites.delete(a.id);else favorites.add(a.id);
-        localStorage.setItem('heliu.favorites',JSON.stringify([...favorites]));
+        if(!await ctx.savePreferences({agentFavorites:[...favorites]})){
+          favorites.clear();
+          for(const id of ctx.preferences.agentFavorites||[])favorites.add(id);
+        }
         const y=$('.ax-items').scrollTop;draw();$('.ax-items').scrollTop=y;
       }
       if(ax==='bind')switchView('services',{agentDriver:a.driver});

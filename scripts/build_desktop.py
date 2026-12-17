@@ -1,8 +1,10 @@
 """Build a portable x64 Windows app. Only distributable source files enter the archive."""
 import argparse
 from hashlib import sha256
+import json
 from pathlib import Path
 import shutil
+import tempfile
 import urllib.request
 import zipfile
 
@@ -16,19 +18,30 @@ PYTHON = ("https://www.python.org/ftp/python/3.13.13/python-3.13.13-embed-amd64.
           "8766a8775746235e23cf5aee5027ab1060bb981d93110577adcf3508aa0cbd55")
 
 
-def checked(source, override):
-    url, expected = source
-    path = override or CACHE / url.split("/")[-1]
-    if not override and not path.exists():
-        CACHE.mkdir(exist_ok=True)
-        with urllib.request.urlopen(url, timeout=90) as response, path.open("xb") as out:
-            shutil.copyfileobj(response, out)
+def checksum(path):
     digest = sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
-    if digest.hexdigest() != expected:
+    return digest.hexdigest()
+
+
+def checked(source, override):
+    url, expected = source
+    path = override or CACHE / url.split("/")[-1]
+    if path.is_file() and checksum(path) == expected:
+        return path
+    if override:
         raise ValueError(f"Unexpected SHA-256 for {path.name}")
+    CACHE.mkdir(exist_ok=True)
+    print("正在准备运行环境", path.name, flush=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+        partial = Path(tmp) / path.name
+        with urllib.request.urlopen(url, timeout=90) as response, partial.open("xb") as out:
+            shutil.copyfileobj(response, out)
+        if checksum(partial) != expected:
+            raise ValueError(f"Unexpected SHA-256 for {path.name}")
+        partial.replace(path)
     return path
 
 
@@ -39,40 +52,56 @@ def runtime(path, target, skip):
                 package.extract(file, target)
 
 
-def build(args):
-    electron = checked(ELECTRON, args.electron)
-    python = checked(PYTHON, args.python_zip)
+def sync_application():
+    """Use the same allowlist for one-click source launches and release builds."""
     application = PRODUCT / "resources" / "app"
     backend = application / "backend"
-    if PRODUCT.exists() and not (PRODUCT / ".heliu-build").is_file():
-        raise ValueError("Choose a clean build folder. The target contains unrelated files.")
-    PRODUCT.mkdir(parents=True, exist_ok=True)
-    (PRODUCT / ".heliu-build").write_text("Heliu Windows x64\n", encoding="ascii")
-    if not (PRODUCT / "Heliu.exe").exists() or args.runtime:
-        runtime(electron, PRODUCT, {"resources/default_app.asar"})
-        (PRODUCT / "electron.exe").replace(PRODUCT / "Heliu.exe")
-        # The delivery checks run Python -m in fresh solution folders. Let Python
-        # resolve that working directory. Electron pins PYTHONHOME and disables user site.
-        runtime(python, PRODUCT / "resources" / "python", {"python313._pth"})
-    application.mkdir(parents=True, exist_ok=True)
-    for name in ("main.cjs", "package.json", "heliu.ico"):
-        shutil.copyfile(ROOT / "desktop" / name, application / name)
+    copies = {ROOT / "desktop" / n: application / n for n in ("main.cjs", "package.json", "heliu.ico")}
     files = [ROOT / "app.py", ROOT / "workflow/report-template.docx", ROOT / "workflow/whitebox/board.html"]
     for folder, exts in (("config", {".json"}), ("workflow", {".py"}), ("workflow_runtime", {".py"}),
                          ("frontend", {".html", ".css", ".js", ".svg"})):
         files += [p for p in (ROOT / folder).rglob("*") if p.suffix in exts and p.is_file()]
-    for source in files:
+    copies.update({f: backend / f.relative_to(ROOT) for f in files})
+    for source, dest in copies.items():
         if source.is_symlink() or not source.resolve().is_relative_to(ROOT):
             raise ValueError(f"Unexpected source {source.name}")
-        dest = backend / source.relative_to(ROOT)
+        if dest.is_symlink() or not dest.resolve().is_relative_to(PRODUCT.resolve()):
+            raise ValueError(f"Unexpected target {dest.name}")
+        if dest.is_file() and dest.read_bytes() == source.read_bytes():
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False, suffix=".tmp") as out:
+            out.write(source.read_bytes())
+        Path(out.name).replace(dest)
+    return set(copies.values())
+
+
+def runtime_ready():
+    return all((PRODUCT / name).is_file() for name in (
+        "Heliu.exe", "resources/python/python.exe", "resources/python/pythonw.exe",
+        "resources/python/python313.zip", "resources/python/python313.dll", "icudtl.dat"))
+
+
+def build(args):
+    if PRODUCT.exists() and not (PRODUCT / ".heliu-build").is_file():
+        raise ValueError("Choose a clean build folder. The target contains unrelated files.")
+    refresh = args.runtime or not runtime_ready()
+    if refresh or not args.no_zip:
+        electron = checked(ELECTRON, args.electron)
+        python = checked(PYTHON, args.python_zip)
+    if refresh:
+        PRODUCT.mkdir(parents=True, exist_ok=True)
+        (PRODUCT / ".heliu-build").write_text("Heliu Windows x64\n", encoding="ascii")
+        runtime(electron, PRODUCT, {"resources/default_app.asar"})
+        (PRODUCT / "electron.exe").replace(PRODUCT / "Heliu.exe")
+        # The Python child resolves the backend from its working directory.
+        runtime(python, PRODUCT / "resources" / "python", {"python313._pth"})
+    expected = sync_application()
     print("Built", PRODUCT, flush=True)
     if args.no_zip:
         return
-    archive = DIST / "Heliu-win32-x64.zip"
-    expected = {backend / p.relative_to(ROOT) for p in files}
-    expected.update(application / name for name in ("main.cjs", "package.json", "heliu.ico"))
+    version = json.loads((ROOT / "desktop/package.json").read_text(encoding="utf-8"))["version"]
+    archive = DIST / f"Heliu-{version}-win32-x64.zip"
     with zipfile.ZipFile(electron) as js, zipfile.ZipFile(python) as py:
         expected.update(PRODUCT / entry.filename for entry in js.infolist() if not entry.is_dir()
                         and entry.filename not in {"electron.exe", "resources/default_app.asar"})

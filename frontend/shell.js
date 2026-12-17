@@ -40,8 +40,19 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
   async function load(){
     const [saved,services,history]=await Promise.allSettled([api('/api/settings/preferences'),api('/api/settings/models'),composer.load()]);
     if(history.status==='rejected')toast('对话列表暂时不可用。');
-    if(saved.status==='fulfilled')Object.assign(pref,saved.value);
-    else toast('偏好设置暂时无法读取，将使用默认值。');
+    if(saved.status==='fulfilled'){
+      Object.assign(pref,saved.value);
+      // Import the old per-origin preferences once. An empty saved list is intentional.
+      const legacy={};
+      try {
+        if(pref.sidebarHidden===undefined&&localStorage.getItem('heliu.nav')==='hidden')legacy.sidebarHidden=true;
+        const stars=JSON.parse(localStorage.getItem('heliu.favorites')||'[]');
+        if(pref.agentFavorites===undefined&&Array.isArray(stars)&&stars.length){
+          legacy.agentFavorites=stars.filter(id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id)).slice(0,500);
+        }
+      } catch {}
+      if(Object.keys(legacy).length)await save(legacy);
+    } else toast('偏好设置暂时无法读取，将使用默认值。');
     if(services.status==='fulfilled')models=services.value;
     apply();
   }
@@ -221,6 +232,6 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
     if(!state.run&&/^[1-4]$/.test(command)){manage();return;}
     switchView(map[command]);
   });
-  return {load,defaultParticipation,refreshServices,renderRail,renderPage,renderHome,beforeSwitch,observe,pref,
+  return {load,save,defaultParticipation,refreshServices,renderRail,renderPage,renderHome,beforeSwitch,observe,pref,
     begin:composer.begin,connected:composer.connected};
 }

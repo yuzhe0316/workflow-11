@@ -1,56 +1,35 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>第 11 组 · 多智能体软件工程工作台</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>合流 · 桌面版启动说明</title>
 <style>
-  *{box-sizing:border-box}
-  body{margin:0;font-family:"Microsoft YaHei","PingFang SC",sans-serif;background:#f5f7fa;color:#1f2937}
-  header{background:#214335;color:#f5faef;padding:44px 28px}
-  header h1{margin:0 0 8px;font-size:28px}
-  header p{margin:0;opacity:.85;font-size:14px}
-  main{max-width:980px;margin:0 auto;padding:26px 20px 60px}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-  .card{background:#fff;border:1px solid #dfe6ef;border-radius:12px;padding:20px 22px}
-  .card h2{margin:0 0 6px;font-size:19px;color:#1f3864}
-  .card .tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:9px;background:#eaf1f8;color:#2e75b6;margin-bottom:10px}
-  .card p{margin:0 0 14px;font-size:13.5px;line-height:1.75;color:#4b5563}
-  .card code{background:#f3f6fa;padding:1px 5px;border-radius:4px;font-size:12.5px}
-  a.btn{display:inline-block;background:#2e75b6;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px;font-size:13.5px}
-  a.btn.ghost{background:#fff;color:#1f3864;border:1px solid #c3d3e6}
-  .note{margin-top:18px;font-size:12.5px;color:#6b7280;line-height:1.8}
-  @media(max-width:720px){.grid{grid-template-columns:1fr}}
+*{box-sizing:border-box}
+body{margin:0;background:#f8f8f7;color:#191919;font:15px/1.75 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(670px,90vw);margin:12vh auto}
+header,footer{display:flex;align-items:center;gap:14px}
+header{font-size:20px;font-weight:650}
+h1{margin:44px 0 8px;letter-spacing:-.04em;font-size:32px}
+p{margin:0 0 28px;color:#595959}
+dl{padding:0 24px;border:1px solid #e2e2e2;border-radius:14px;background:white}
+dl div{padding:20px 0;display:grid;grid-template-columns:100px 1fr}
+dl div+div{border-top:1px solid #eee}
+dt{font-weight:600}dd{margin:0}
+code{color:#111;background:#f1f1f1;padding:3px 6px;border-radius:5px}
+footer{margin-top:26px;font-size:14px}a{color:inherit;text-underline-offset:4px}a:hover{color:#2857be}
 </style>
 </head>
 <body>
-<header>
-  <h1>多智能体软件工程工作台</h1>
-  <p>第 11 组 · 软件管理与项目实践（SE2026B）· 课堂作业 2</p>
-</header>
 <main>
-  <div class="grid">
-    <section class="card">
-      <span class="tag">静态页面 · 点开即用</span>
-      <h2>编排器原型（HTML）</h2>
-      <p>设计规格导入 → 任务拆解 → 依赖编排 → 执行可视化。纯前端，不需要装任何东西；支持规则 / 大模型 / 模拟三种拆法。</p>
-      <a class="btn" href="./prototype-html/">打开原型</a>
-      <a class="btn ghost" href="./prototype-html/llm.html">可接大模型版</a>
-    </section>
-    <section class="card">
-      <span class="tag">Python · 本地运行</span>
-      <h2>工作台（完整流程）</h2>
-      <p>需求讨论 → 建设方案 → 评价 → 需求规格 → 签收 → 编排 → 执行。含黑板、门禁、人工卡点与事件追溯。</p>
-      <p>本地运行：<code>python app.py</code>，或双击 <code>Start-DeepSeek.cmd</code>，然后访问 <code>127.0.0.1:8765</code>。</p>
-      <a class="btn ghost" href="https://github.com/yuzhe0316/workflow-11/blob/main/app.py">看启动代码</a>
-    </section>
-  </div>
-  <div class="note">
-    其他材料：<a href="https://github.com/yuzhe0316/workflow-11/tree/main/docs">docs/</a> 设计文档与讲稿 ·
-    <a href="https://github.com/yuzhe0316/workflow-11/tree/main/slides">slides/</a> 答辩 PPT ·
-    <a href="https://github.com/yuzhe0316/workflow-11/blob/main/README.md">README</a><br>
-    说明：GitHub Pages 只能跑静态页面，工作台需要本地起 Python 服务。
-  </div>
+<header><img src="./desktop/heliu.ico" width="38" height="38" alt="">合流</header>
+<h1>从 Windows 桌面打开合流</h1>
+<p>这是启动说明页。项目、对话和模型配置保存在电脑上的合流工作区。</p>
+<dl>
+<div><dt>项目源码</dt><dd>打开项目文件夹，双击 <code>启动合流.cmd</code>。首次启动需要 Python 3.11 或以上版本和网络。</dd></div>
+<div><dt>便携版</dt><dd>完整解压后双击 <code>Heliu.exe</code>，无需另外安装运行环境。</dd></div>
+</dl>
+<footer><a href="https://github.com/yuzhe0316/workflow-11#readme">使用说明</a><a href="https://github.com/yuzhe0316/workflow-11/tree/main/docs">项目文档</a></footer>
 </main>
 </body>
 </html>
