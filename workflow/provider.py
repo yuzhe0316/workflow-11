@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+from contextvars import ContextVar
 from http.client import HTTPException
 from pathlib import Path
 from typing import Protocol
@@ -110,6 +111,16 @@ class ProviderError(RuntimeError):
         self.retryable = retryable
         self.usage = usage
         self.reason = reason
+
+
+# Only the workflow worker that owns the request sets this hook. Connection
+# probes, demos and callers outside a run have no run budget to charge.
+_attempt_tracker = ContextVar("model_attempt_tracker", default=None)
+
+
+def _request_attempt(channel, send):
+    tracker = _attempt_tracker.get()
+    return tracker(channel, send) if tracker else send()
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -379,6 +390,9 @@ class ChatCompletionsProvider:
         if len(encoded) > (2_097_152 if project else MAX_INPUT_BYTES):
             raise ProviderError("模型输入超过原型限制，请缩短议题或已引用材料。")
         request = Request(self.endpoint, data=encoded, headers=headers, method="POST")
+        return _request_attempt("api", lambda: self._dispatch(request, model, project, max_tokens))
+
+    def _dispatch(self, request, model, project, max_tokens):
         started = time.monotonic()
         try:
             timeout = max(self.timeout, min(900, max(150, max_tokens // 80))) if project else self.timeout
@@ -393,7 +407,8 @@ class ChatCompletionsProvider:
                                     retryable=error.code in (408, 429) or error.code >= 500) from None
             raise _http_failure(error.code) from None
         except (URLError, TimeoutError, OSError, HTTPException):
-            raise ProviderError("无法连接模型服务或请求超时，可从当前节点重试。", retryable=True) from None
+            raise ProviderError("无法连接模型服务或请求超时，可从当前节点重试。",
+                                retryable=True, reason="transport_unknown") from None
         elapsed_ms = round((time.monotonic() - started) * 1000)
         if len(raw) > response_limit:
             raise ProviderError("模型返回超出支持的响应大小。")

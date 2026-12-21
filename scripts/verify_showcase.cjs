@@ -1,0 +1,97 @@
+// Isolated Electron profile. No provider requests are permitted during the walkthrough.
+const {_electron}=require('playwright-core'),path=require('node:path'),os=require('node:os'),fs=require('node:fs'),assert=require('node:assert/strict');
+(async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'heliu-show-'));
+ const exe=path.resolve(process.argv[2]||'dist/Heliu-win32-x64','Heliu.exe');
+ const local=path.join(root,'AppData','Local'),roaming=path.join(root,'AppData','Roaming');
+ for(const dir of [local,roaming])fs.mkdirSync(dir,{recursive:true});
+ const env={...process.env,LOCALAPPDATA:local,APPDATA:roaming,USERPROFILE:root,HOME:root,CODEX_HOME:path.join(root,'.codex')};
+ for(const k of ['ELECTRON_RUN_AS_NODE','OPENAI_API_KEY','DEEPSEEK_API_KEY','OPENAI_BASE_URL','HELIU_CLAUDE_API_KEY','HELIU_GEMINI_API_KEY'])delete env[k];
+ const app=await _electron.launch({executablePath:exe,env,args:[],cwd:path.dirname(exe),timeout:60000});
+ let p;
+ try{
+  fs.mkdirSync('.taste-skill',{recursive:true});
+  p=await app.firstWindow({timeout:60000});
+  await app.evaluate(({BrowserWindow})=>{
+   const w=BrowserWindow.getAllWindows()[0];w.webContents.setBackgroundThrottling(false);w.setSkipTaskbar(true);w.hide();
+  });
+  p.setDefaultTimeout(7500);
+  const errors=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  p.on('request',r=>{if(r.method()==='POST'&&!new URL(r.url()).pathname.startsWith('/api/showcase/'))errors.push(r.url())});
+  p.on('response',r=>{if(!r.ok())console.log('HTTP',new URL(r.url()).pathname,r.status())});
+  const shot=async name=>{await p.waitForTimeout(350);await p.screenshot({path:'.taste-skill/'+name+'.png',scale:'css'})};
+  const q=s=>p.locator(s).first();
+  await q('[data-showcase]').waitFor();await shot('market-home');
+  await q('#home-idea').fill('保留原来的需求');
+  await q('[data-showcase]').click();await q('.case-view article img').waitFor();await shot('market-cover');
+  assert.equal(await p.locator('.case-view nav button').count(),10);
+  await q('[data-auto]').click();await q('[data-auto]:has-text("暂停")').click();
+  for(let k=1;k<10;k++){
+    await p.keyboard.press('ArrowRight');
+    assert.equal(await q('[aria-current="step"]').getAttribute('data-index'),String(k));
+    await shot('market-step-'+(k+1));
+    if(k===7)assert.equal(await p.locator('.case-checks span').count(),20);
+  }
+  const zip=await p.evaluate(async()=>{const r=await fetch('/api/showcase/download');return [r.status,(await r.arrayBuffer()).byteLength]});
+  assert.equal(zip[0],200);assert(zip[1]>10000);
+  await q('[data-next]').click();
+  const shop=p.frameLocator('.case-view iframe');
+  const el=s=>shop.locator(s).first();
+  await el('[data-listing]').waitFor();await shot('market-live');
+  assert.equal(await shop.locator('[data-listing]').count(),8);
+  async function user(name){await el('#user:enabled').selectOption(name);await el('#user:enabled').waitFor()}
+  async function action(selector,confirm){
+    await el(selector).click();await el(confirm).waitFor();
+    await shot('market-'+selector.slice(6,-1));
+    await el(confirm).click();await el('#confirmation').waitFor({state:'hidden'});
+  }
+  await user('bob');await shot('market-buyer');await action('[data-buy]','#confirm-buy');
+  await el('#orders-tab').click();await el('[data-cancel]').waitFor();await shot('market-pending');
+  await user('alice');await el('#orders-tab').click();await action('[data-handover]','#confirm-action');
+  await user('bob');await el('#orders-tab').click();await action('[data-confirm]','#confirm-action');
+  await el('[data-order][data-status="completed"]').waitFor();await shot('market-order');
+  await user('chen');await el('#orders-tab').click();
+  assert.equal(await shop.locator('[data-order]:visible').count(),0);
+  await q('[data-reset]').click();await el('[data-listing][data-status="available"]').waitFor();
+  assert.equal(await shop.locator('[data-listing][data-status="available"]').count(),8);
+  await q('header [data-shop]').click();await q('.case-view article img').waitFor();
+  await shot('market-close');
+  await q('[data-exit]').click();
+  assert.equal(await q('#home-idea').inputValue(),'保留原来的需求');
+  await testMonitor(p,shot);
+  assert.deepEqual(errors,[]);
+  console.log('PASS desktop case, 10 chapters, download, 3 identities, purchase, handover, receipt, reset, draft preserved');
+ }catch(e){if(p)await p.screenshot({path:'.taste-skill/show-fail.png',scale:'css'}).catch(()=>{});throw e}
+ finally{await app.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+// Exercise an unchanged node version while only the request ledger changes.
+async function testMonitor(p,shot){
+ const phases=['intake','meeting','spec','planning','design_review','coding','api_test','e2e_test','review','release']
+  .map((id,i)=>({id,code:'WB'+String(i+1).padStart(2,'0'),status:i<3?'completed':i===3?'running':'pending',label:id,attempt:1}));
+ const budget={shared:true,used:1,limit:20,remaining:19,api:0,cli:1,succeeded:1,failed:0,acknowledged:0,pending:0,
+    in_flight:0,active_requests:[],elapsed_seconds:3,known_tokens:null,tokens_unknown:1,cost_unknown:1};
+ const run={id:'wb-1234567890',flow:'whitebox',model:'test-only',title:'协作台验证',idea:'离线演练',stage:'planning',node:'WB04',
+   status:'running',variant:'custom',version:12,phases,nodes:phases,allowed_actions:[],budget,artifacts:[],events:[],
+   agent_runs:['pm','scheduler','estimator'].map((role,i)=>({role,node:'planning',id:'AG-0'+(i+1),actor_id:role,label:['任务拆解','排期','估算'][i],status:'running'}))};
+ await p.route('**/api/runs',r=>r.fulfill({json:{runs:[run]}}));
+ await p.route('**/api/runs/'+run.id,r=>r.fulfill({json:{run}}));
+ await p.reload();await p.locator('[data-recent="'+run.id+'"]').click();
+ await p.locator('.run-meter summary').click();
+ Object.assign(budget,{used:2,remaining:18,cli:2,in_flight:1,active_requests:[{agent_id:'AG-02',channel:'cli',started_at:new Date().toISOString()}]});
+ await p.locator('.crew-job.on-model').waitFor();
+ assert.equal(await p.locator('[data-request-start]').count(),1);
+ assert.match(await p.locator('.run-meter').innerText(),/未报告/);
+ await shot('team-live');
+ await p.locator('[data-team-phase="spec"]').first().click();
+ await p.locator('.follow-node').click();await p.locator('.on-model').waitFor();
+ Object.assign(budget,{active_requests:[],in_flight:0,failed:1});
+ Object.assign(run,{status:'failed',version:13,error:'输出超过上限',allowed_actions:['retry']});
+ Object.assign(phases[3],{status:'failed',attempt_start:0});
+ run.agent_runs.forEach((a,i)=>Object.assign(a,{status:i===1?'failed':'completed',output:i===1?{_reason:'output_limit'}:{}}));
+ await p.locator('.crew-recovery').waitFor();
+ assert.match(await p.locator('.crew-recovery').innerText(),/截断/);
+ assert.equal(await p.locator('.on-model').count(),0);
+ await shot('team-cause');
+}

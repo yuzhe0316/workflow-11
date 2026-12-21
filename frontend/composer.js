@@ -1,5 +1,10 @@
 import {modelChoices, modelLabel, presetFor} from './provider-presets.js';
 
+import {effortLabel} from './insights.js';
+import {openShowcase} from './showcase.js';
+
+export const fullWarning = '完全访问允许 Codex 在本机执行命令、联网和改写项目外文件，可能影响其他项目和个人数据。仅在信任本次需求和工程内容时继续。本次授权只用于当前项目的开发阶段，应用重启后失效。确认开启？';
+
 // The service key never reaches this page. A choice belongs to this conversation only.
 function routes(models) {
   if (!models || models.offline) return [];
@@ -8,15 +13,19 @@ function routes(models) {
   if (models.base.mode==='deepseek') {
     list.push({id:'@base',name:'DeepSeek',model:models.base.model,url:'https://api.deepseek.com',protocol:'openai'});
   }
-  const primary = models.default || (models.base.mode==='deepseek'?'@base':null);
+  if (models.codex?.available && models.codex.models.some(id=>id!=='default')) {
+    const choices=models.codex.models;
+    list.unshift({id:'@codex',name:'Codex',transport:'cli',url:'',model:choices.includes('gpt-6.3-astra')?'gpt-6.3-astra':choices[0]});
+  }
+  const primary = models.codex?.available && models.codex.models.includes('gpt-6.3-astra') ? '@codex' : models.default || (models.base.mode==='deepseek'?'@base':null);
   return list.map(service=>({
     service, primary:service.id===primary,
-    choices:service.transport==='cli'?[service.model]:modelChoices(service),
+    choices:service.id==='@codex'?models.codex.models:service.transport==='cli'?[service.model]:modelChoices(service),
   })).sort((a,b)=>Number(b.primary)-Number(a.primary));
 }
 
 export function createComposer({state,root,icon,e,pref,launch,switchView,getModels,renderMarkdown,selectRun,api,toast,renderSide}) {
-  const empty=()=>({draft:'',rows:[],choice:null,source:null,error:''});
+  const empty=()=>({draft:'',rows:[],choice:null,source:null,error:'',effort:'high',access:'project',limit:50});
   const connected=()=>routes(getModels()).length>0 || !!getModels()?.custom_ready;
   let chat=empty(), sending=false, restoring=0, recent=[];
   async function load(){
@@ -34,7 +43,9 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
       }catch(err){toast(err.message);return;}
     }
     if(run){
-      next.source={id:run.id,title:run.title};
+      next.source={id:run.id,title:run.title,number:run.lineage?.number,budget:run.lineage?run.budget:null};
+      if(next.source.budget)next.limit=run.budget.limit;
+      if(run.reasoning)next.effort=run.reasoning;
       if(!next.choice&&run.service_id)next.choice={service_id:run.service_id,model:run.model};
     }
     chat=next;
@@ -95,9 +106,15 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
               <option value="" ${byRole?'':'disabled'}>${byRole?'按角色分配':'选择模型'}</option>${options}
             </select></label>`:
             `<button type="button" data-tool-view="services" class="home-model" ${disabled}>${icon('flow')} ${byRole?'按角色分配':'接入模型'}</button>`}
+          <label class="run-setting" data-effort hidden>推理 <select id="run-effort" aria-label="推理强度" ${disabled}></select></label>
+          <label class="run-setting" data-access hidden><select id="run-access" aria-label="Codex 工具权限" ${disabled}>
+            <option value="structured">仅回复</option><option value="project" selected>项目读写</option>
+            ${models?.codex?.desktop?'<option value="full">完全访问</option>':''}</select></label>
+          <label class="run-setting" title="同一项目各版本共享研发请求预算，不含对话。一次 CLI 回合可能消耗多次模型额度。可在项目中调整上限。">${source?.budget?'共享上限':'上限'} <input type="number" aria-label="本轮研发请求上限" id="run-limit" min="1" max="1000" required value="${chat.limit}" ${source?.budget?'readonly':disabled}></label>
           <button type="submit" class="compose-next" aria-label="发送" title="发送" disabled>${icon('up')}</button>
         </div>
       </form>
+
       <div class="home-foot"><span id="home-hint"></span><small>${pref.sendKey==='enter'?'Enter':'Ctrl + Enter'} 发送</small></div>
       ${chat.error?`<p class="compose-error" role="alert">${e(chat.error)}</p>`:''}`;
     const message=({role,text,model})=>role==='user'?
@@ -107,11 +124,15 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
       <div class="home-launch">
         ${home?`<div class="home-mark" aria-hidden="true">${document.querySelector('.merge-logo').outerHTML}</div>`:''}
         <h1 id="home-title">${source?e(source.title):home?greet+'想做什么？':'与合流对话'}</h1>
-        ${source?`<button type="button" data-chat-return>返回原项目 ↗</button>`:''}
+        ${source?`<button type="button" data-chat-return>返回${source.number?' V'+source.number:'原项目'} ↗</button>`:''}
+        ${source?.budget?`<small class="version-context">基于 V${source.number} 继续 · 开发时另存新版，原版保留 · 剩余 ${source.budget.remaining} 次研发请求</small>`:''}
         ${!home?`<div class="chat-log" role="log">${chat.rows.map(message).join('')}
           ${sending?message({role:'user',text:chat.draft})+'<p role="status">合流正在回复…</p>':''}</div>`:''}
         <div class="chat-controls">${composer}</div>
+        ${home&&!source?`<button type="button" class="case-entry" data-showcase>
+          <span aria-hidden="true">▶</span><b>二手交易平台</b> 实跑回放与交互演示 <i aria-hidden="true">↗</i></button>`:''}
       </div></section>`;
+    root.querySelector('[data-showcase]')?.addEventListener('click',()=>openShowcase(e));
     const form=root.querySelector('#home-compose'), input=form.querySelector('textarea');
     const select=form.querySelector('#chat-model'),send=form.querySelector('.compose-next');
     const back=root.querySelector('[data-chat-return]');
@@ -119,10 +140,22 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
     if(select&&!active&&!chosen)select.value='';
     if(select && chosen && !flat.some(s=>s.service_id===chosen.service_id&&s.model===chosen.model))select.value='';
     const current=()=>select?.value?flat[Number(select.value)]:null;
+    const effort=form.querySelector('#run-effort'), access=form.querySelector('#run-access'), limit=form.querySelector('#run-limit');
+    access.value=chat.access;
+    access.onchange=()=>{chat.access=access.value;refresh();};
+    effort.onchange=()=>{chat.effort=effort.value;refresh();};
+    limit.oninput=()=>{if(limit.validity.valid)chat.limit=limit.valueAsNumber;};
     function refresh(){
-      const picked=current();
+      const picked=current(), codex=picked?.service_id==='@codex';
+      const levels=codex?models.codex.efforts[picked.model]||[]:[];
+      form.querySelector('[data-effort]').hidden=!levels.length;
+      form.querySelector('[data-access]').hidden=!codex;
+      effort.innerHTML=levels.map(k=>`<option value="${e(k)}">${effortLabel(k)}</option>`).join('');
+      if(levels.includes(chat.effort))effort.value=chat.effort;
+
       const hint=root.querySelector('#home-hint');
-      hint.textContent=models?.offline?'当前已强制离线，请启用模型服务。':
+      hint.textContent=codex?(access.value==='full'?'完全访问可改写项目外文件，发送前需确认。':
+        '全部研发角色使用 Codex。'+(effort.value==='ultra'?'Ultra 可能额外委派任务，消耗更多额度。':'按 CLI 回合计数，可能消耗模型额度。')):models?.offline?'当前已强制离线，请启用模型服务。':
         !connected()?'发送前请先接入模型，设置期间会保留输入。':
         !picked&&!byRole?'请选择本次使用的模型。':
         '发送将调用模型，开发可能多次计费。'+(models.roles.some(r=>r.service)?'独立分配的角色沿用原服务。':'');
@@ -144,6 +177,7 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
       input.style.height='auto';
       input.style.height=Math.min(innerHeight*.28,input.scrollHeight+4)+'px';
       send.disabled=sending||!input.value.trim();
+
     };
     input.oninput=()=>{chat.draft=input.value;resize();};
     resize();
@@ -151,14 +185,22 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
       if(event.isComposing||event.keyCode===229||event.key!=='Enter'||event.shiftKey||event.altKey)return;
       if(pref.sendKey==='enter'||event.ctrlKey||event.metaKey){event.preventDefault();if(!send.disabled)form.requestSubmit();}
     };
-    form.onsubmit=async event=>{
-      event.preventDefault();
+    form.onsubmit=event=>{event.preventDefault();submit();};
+    async function submit(){
       const message=input.value.trim(), pick=current();
       if(!message||sending||state.busy)return;
       chat.draft=input.value;
       if(!connected()){switchView('services');return;}
       if(!pick&&!byRole){select?.focus();try{select?.showPicker?.();}catch{/* Native picker opens on click. */}return;}
       const route=pick?{service_id:pick.service_id,model:pick.model}:{};
+      if(route.service_id==='@codex'){
+        Object.assign(route,{permission:access.value,reasoning:effort.value});
+        if(access.value==='full'){
+          if(!window.confirm(fullWarning))return;
+          route.confirm_full=true;
+        }
+      }
+      route.request_limit=limit.valueAsNumber;
       chat.error='';sending=true;
       const payload={message,...route,chat_id:chat.id||'',offset:chat.rows.length,source_id:source?.id||''};
       render();

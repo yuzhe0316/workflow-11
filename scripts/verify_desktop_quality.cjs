@@ -49,14 +49,24 @@ await new Promise(resolve=>mock.listen(0,'127.0.0.1',resolve));
 mock.unref();
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'heliu-settings-'));
 const exe=path.resolve(process.argv[2]||'dist/Heliu-win32-x64','Heliu.exe');
-const env={...process.env,LOCALAPPDATA:root,USERPROFILE:root,HOME:root,CODEX_HOME:path.join(root,'.codex')};
+// Keep Windows known folders valid inside the isolated profile. Edge resolves
+// AppData/Local before it can use Playwright's independent --user-data-dir.
+const local=path.join(root,'AppData','Local'),roaming=path.join(root,'AppData','Roaming');
+for(const dir of [local,roaming])fs.mkdirSync(dir,{recursive:true});
+const env={...process.env,LOCALAPPDATA:local,APPDATA:roaming,USERPROFILE:root,HOME:root,CODEX_HOME:path.join(root,'.codex')};
 for(const k of ['ELECTRON_RUN_AS_NODE','OPENAI_API_KEY','DEEPSEEK_API_KEY','OPENAI_BASE_URL','HELIU_CLAUDE_API_KEY','HELIU_GEMINI_API_KEY'])delete env[k];
 const app=await _electron.launch({executablePath:exe,env,args:[],cwd:path.dirname(exe),timeout:60000});
 let p;
 try{
- assert.equal((await app.evaluate(({app})=>app.getPath('userData'))).toLowerCase(),path.join(root,'Heliu','Profile').toLowerCase());
+ assert.equal((await app.evaluate(({app})=>app.getPath('userData'))).toLowerCase(),path.join(local,'Heliu','Profile').toLowerCase());
  fs.mkdirSync('.taste-skill',{recursive:true});
  p=await app.firstWindow({timeout:60000});
+ await app.evaluate(({BrowserWindow})=>{
+   const window=BrowserWindow.getAllWindows()[0];
+   window.webContents.setBackgroundThrottling(false);
+   window.setSkipTaskbar(true);
+   window.hide();
+ });
  const errors=[];
  p.on('response',r=>{if(!r.ok())console.log('HTTP',new URL(r.url()).pathname,r.status())});
  p.on('pageerror',err=>{console.log('Error',err.message);errors.push(err.message)});
@@ -68,7 +78,16 @@ try{
  await p.waitForURL(/#home/);await wait('.home-center');
  await wait('#home-idea');
  assert.equal(await all('#home-mode,#new-run').count(),0);
+ await wait('.home-mark .merge-logo');
+ assert.deepEqual(await all('.merge-logo').evaluateAll(async images=>Promise.all(images.map(async img=>{
+   await img.decode();return [img.naturalWidth,img.naturalHeight,new URL(img.src).pathname];
+ }))),[[256,256,'/heliu.png'],[256,256,'/heliu.png']]);
+ assert.equal(await q('link[rel=icon]').getAttribute('href'),'/heliu.png');
  await shot('chat-start');
+ if(process.platform==='win32'){
+   const hwnd=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getNativeWindowHandle().readBigUInt64LE().toString());
+   require('node:child_process').execFileSync('python',['-B','-X','utf8',path.join(__dirname,'verify_windows_icon.py'),'--window',hwnd],{stdio:'inherit',windowsHide:true});
+ }
  const menuView=label=>app.evaluate(({Menu},label)=>{
    const entry=Menu.getApplicationMenu().items[0].submenu.items.find(item=>item.label===label);
    entry.click();
@@ -157,10 +176,33 @@ try{
  await shot('review-resumed');
  await wait('.qa-gate [data-action=auto_continue]:enabled'); await shot('quality-gate');
  await click('[data-view=quality]'); await wait('.qa-gate');
+ await click('[data-action=set_budget]');
+ await q('#action-note').fill('35');
+ await click('#action-submit');await wait('.proof-bar:has-text("/ 35")');
  assert.equal(await all('.qa-node .completed').count(),5);
  await click('.qa-gate [data-action=auto_continue]');
  await wait('.qa-node[data-assess=release] .completed');
  await wait('.qa-proof .qa-stamp');
+ await wait('.proof-bar:has-text("预览包")');
+ const [checked]=await Promise.all([
+   p.waitForResponse(r=>r.url().endsWith('/actions')&&r.request().method()==='POST'&&
+     r.request().postDataJSON().action==='check_browser',{timeout:190000}),
+   click('[data-action=check_browser]')
+ ]);
+ assert(checked.ok(),'浏览器验收接口异常 HTTP '+checked.status());
+ const checkedPayload=await checked.json(), verified=checkedPayload.run||checkedPayload;
+ const proof=verified.browser_evidence;
+ assert.equal(proof?.status,'passed',proof?.summary||'缺少本轮浏览器证据');
+ assert.equal(verified.delivery_status,'verified');
+ assert.deepEqual(proof.covered,['R1']);
+ assert.equal(proof.probes_passed,1);
+ assert.deepEqual(proof.report.layouts.map(row=>[row.width,row.height,row.passed]),
+   [[1280,900,true],[1360,850,true],[1600,900,true]]);
+ assert.deepEqual(proof.report.probes[0].entry_hits,[true,true]);
+ assert.match(proof.binding_sha256,/^[0-9a-f]{64}$/);
+ assert.equal(proof.package_sha256,verified.package.sha256);
+ if(new URL(p.url()).hash!=='#quality')await click('[data-view=quality]');
+ await wait('.proof-bar:has-text("已通过浏览器验收")');
  assert.equal(await all('.qa-node .completed').count(),10);
  assert.match(await q('.qa-title').innerText(),/已切换全自动/);
  assert.equal(await all('.qa-defect .completed').count(),1);
@@ -171,15 +213,22 @@ try{
  assert(requests.filter(r=>r.input.kind==='web_project').every(r=>r.max_tokens===48000));
  const config=await p.evaluate(async()=>await (await fetch('/api/settings/models')).json());
  assert.equal(config.services[0].model,'deepseek-v4-pro');assert.equal(config.default,'');
+ await click('.audit-book > summary');
+ assert.equal(await all('.contract-steps > div').count(),5);
+ assert.match(await q('.contract-rows').innerText(),/浏览器已覆盖/);
+ await shot('contract-evidence');
+ await click('.audit-book > summary');
  await shot('chat-verified');
- await click('.qa-defect summary');await q('.qa-defect[open] dl').scrollIntoViewIfNeeded();
+ // A live defect can already have been unfolded before the last re-render.
+ if(!await q('.qa-defect').evaluate(el=>el.open))await click('.qa-defect summary');
+ await q('.qa-defect[open] dl').scrollIntoViewIfNeeded();
  await shot('quality-defects');
  await click('[data-assess=release]');
  await click('.qa-files');await p.waitForURL(/#workflow/);
  await click('[data-view=delivery]');
  await click('.wb-case-list summary');
  assert.match(await q('.wb-case-list').innerText(),/R1 点击后显示 1/);
- assert.match(await q('.wb-trace-list').innerText(),/静态通过/);
+ assert.match(await q('.wb-trace-list').innerText(),/交互通过/);
  await shot('delivery-cases');
  await click('#open-settings'); await settings('appearance');await select('theme','dark');
  await click('#pref-back');await click('[data-view=quality]');
@@ -190,6 +239,16 @@ try{
  await click('[data-view=team]');await click('.crew-actions [data-fork]');await wait('.chat-reply');
  await selectModel('V4 Pro');await idea.fill('把按钮改成蓝色');await click('.compose-next');
  await wait('.crew-stage');
+ await wait('.proof-bar.paused:has-text("35 / 35")');
+ assert.equal(requests.filter(r=>r.input.kind==='web_project').length,35);
+ await click('[data-action=set_budget]');
+ await q('#action-note').fill('50');
+ await click('#action-submit');
+ await wait('.proof-bar:has-text("/ 50")');
+ await wait('#studio-run:has-text("重试节点"):enabled');
+ await click('#studio-run');
+ await wait('#studio-run[data-command=run_all]:enabled');
+ await click('#studio-run');
  await wait('#studio-run:has-text("查看交付")');
  await click('[data-view=quality]');
  assert.equal(await all('.qa-node .completed').count(),10);

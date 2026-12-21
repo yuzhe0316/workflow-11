@@ -1,0 +1,136 @@
+"""File-level plans for trusted, versioned split applications.
+
+The sealed version supplies digests, never executable input. Only byte-identical
+files from the local approved renderer may be marked as retained.
+"""
+from hashlib import sha256
+from zipfile import BadZipFile
+
+from . import contracts, experience, quality
+from .delivery_store import MARKER
+
+
+WEB = (("markup", "页面流程"), ("style", "层级与排版"), ("logic", "业务与接口"))
+REST = (("logic", "接口与事务"), ("markup", "请求与响应结构"))
+
+
+def _hashes(files):
+    return {name: sha256(text.encode()).hexdigest() for name, text in files.items() if name != MARKER}
+
+
+def _features(state):
+    architecture = state.get("architecture") or {}
+    return dict(catalog=contracts.digest(architecture.get("catalog")),
+                analytics=architecture.get("analytics"), theme=state.get("theme"), brand=state.get("brand"),
+                storage=state.get("storage_schema"))
+
+
+def unchanged(previous, variant, architecture):
+    """Avoid dispatching another team for an identical approved output.
+
+    Compare the proposed renderer to the registered files, not two model briefs.
+    Omit migrations from older storage schemas, even for an otherwise identical UI.
+    """
+    if (previous["variant"] != variant or previous.get("storage_schema") != 1
+            or previous.get("delivery_status") != "verified" or previous.get("status") != "completed"):
+        return False
+    from .split import sources
+    candidate = dict(previous, architecture=architecture)
+    for field in ("brand","theme"):
+        if field in architecture:
+            candidate[field] = architecture[field]
+    registered = {item["path"].removeprefix("solution/"): item["sha256"] for item in previous["artifacts"]
+                  if item["kind"] == "code" and item["path"].startswith("solution/")}
+    return registered == {name:sha256(data.encode()).hexdigest() for name,data in sources(candidate).items()}
+
+
+def prepare(engine, previous, state):
+    """Snapshot the selected parent once. A later default-version switch cannot redirect a fork."""
+    def fresh(reason):
+        state["component_update"] = dict(status="fresh", reason=reason)
+
+    if not state["replan"]["compatible"]:
+        return fresh("交付形态或业务范围已改变，按新方案独立装配。")
+    if previous["status"] != "completed" or previous.get("delivery_status") != "verified":
+        return fresh("所选版本没有完成正式验收，本版独立装配。")
+    try:
+        if not experience.eligible(previous, engine.root):
+            return fresh("原版缺少可复核的交付证据，本版独立装配。")
+        inventory = quality.inventory(previous, engine._workspace(previous))
+        # Baseline hashes come from the verified version, not today's renderer.
+        digests = {row["path"].removeprefix("solution/"):row["sha256"]
+                   for row in previous["contracts"]["sources"] if row["path"] != "solution/" + MARKER}
+        if not digests or any(inventory["solution/" + name]["sha256"] != digest for name,digest in digests.items()):
+            return fresh("原版文件与已审核组件不一致，本版独立装配。")
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, BadZipFile, RuntimeError, EOFError):
+        return fresh("原版文件或验收依据无法核实，本版独立装配。")
+    state["replan"]["components"] = dict(files=digests, features=_features(previous))
+    state["component_update"] = dict(status="eligible", base=previous["package"]["sha256"],
+                                     reason="已核对所选版本的交付包和源码，冻结规格后比对组件。")
+
+
+def seats(api_only, changed=None):
+    roles = REST if api_only else WEB
+    if changed is None:
+        return list(roles)
+    owners = set()
+    for path in changed:
+        if path.startswith("backend/"):
+            owners.add("logic")
+            if api_only:
+                owners.add("markup")
+        elif path.endswith(".css"):
+            owners.add("style")
+        else:
+            owners.add("markup")
+            if path.endswith(".js"):
+                owners.add("logic")
+    return [(key, label) for key, label in roles if key in owners]
+
+
+def plan(state, files):
+    baseline = state["replan"]["components"]
+    before, after = baseline["files"], _hashes(files)
+    retained = sorted(name for name,h in after.items() if before.get(name) == h)
+    changed = sorted(set(after) - set(retained))
+    removed = sorted(set(before) - set(after))
+    features = _features(state)
+    labels = dict(catalog="调整台账字段或模拟记录" if state["architecture"].get("domain")=="registry" else "更新模拟资源清单",
+                  brand="调整产品简称", theme="调整界面主题",
+                  analytics="启用分类占用统计" if features["analytics"] else "移除分类占用统计",
+                  storage="启用按版本隔离的本地数据库")
+    changes = [label for key,label in labels.items() if features[key] != baseline["features"][key]]
+    if not changed and not removed:
+        changes = ["业务源码未变化，仅重新验收"]
+    elif not changes:
+        changes.append("更新本地工程组件")
+    roles = seats(state["variant"] == "rest", changed + removed)
+    return dict(status="planned", base=state["replan"]["package"], retained=retained, digests=after,
+                changed=changed, removed=removed, changes=changes, roles=[name for _,name in roles],
+                reason="按文件内容比对，仅向有改动的编码席分派工作。新版本使用独立数据库。")
+
+
+def annotate(tasks, update):
+    if not update:
+        return
+    for task in tasks:
+        path = task["path"]
+        if path == "backend/checks.py":
+            task["component_action"] = ("更新检查并完整执行。" if path in update["changed"] else
+                                        "保留原版检查内容，本版重新执行。")
+        elif path.startswith(("frontend/", "backend/")):
+            changed = [name for name in update["changed"] if
+                       (name.startswith("frontend/") if path.startswith("frontend/") else path == name)]
+            task["component_action"] = ("本版调整 " + "、".join(changed) if changed else
+                                        "对应文件与原版一致，保留并参与整包验收。")
+        else:
+            task["component_action"] = "独立核对本版结果，不继承上版通过记录。"
+
+
+def verify(state, files):
+    """Recompute the plan from the frozen parent digests before dispatch and after assembly."""
+    if (state.get("replan") or {}).get("components"):
+        expected = plan(state, files)
+        if state["spec"].get("component_plan") != expected:
+            raise contracts.EvidenceError("组件改动范围与冻结规格不符，已停止装配。")
+        return expected

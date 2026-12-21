@@ -5,7 +5,10 @@ const names = {
 };
 const status = {completed:'已通过',failed:'未通过',running:'检查中',pending:'未开始',cancelled:'已取消'};
 const customNames = {api_test:'页面与语法',e2e_test:'验收清单'};
-const scope = run => run.variant==='custom' ? '已配置网页静态检查和模型复审。浏览器交互需按清单另行验收。'
+const scope = run => run.variant==='custom' ? '静态检查与浏览器交互分别验收，覆盖不足时仅提供预览包。'
+  : run.variant==='rest'?'独立 HTTP 和数据库验证，解压后再次执行。'
+  : run.variant==='resource'?'核对 API 并发、事务、双用户浏览器操作与解压复验。'
+  : run.variant==='finance'?'校园财务教学工程，按接口事务、浏览器对账和解压复验分别核对。'
   : '自动测试覆盖 Python 接口和命令行。'+(run.variant==='web'?'网页交互需另行验收。':'');
 const latest = list => list[list.length-1];
 
@@ -49,7 +52,7 @@ function defectsPanel(run,e){
 
 export function qualityPage(run,state,e){
   const nodes=run.nodes, custom=run.variant==='custom';
-  const label=n=>(custom&&customNames[n.id])||names[n.id]||n.title;
+  const label=n=>['finance','rest','resource'].includes(run.variant)?n.title:(custom&&customNames[n.id])||names[n.id]||n.title;
   const done=nodes.filter(n=>n.status==='completed');
   const focus=nodes.find(n=>n.status==='failed'||n.status==='running'||n.id===run.waiting?.node)
     ||nodes.find(n=>n.id==='review'&&run.defects?.length)||latest(done)||nodes[0];

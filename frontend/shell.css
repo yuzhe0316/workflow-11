@@ -54,7 +54,7 @@
 .home-center{display:grid;grid-template-columns:minmax(0,1fr);min-height:calc(100dvh - var(--topbar-height));align-content:center;justify-items:center;padding:24px 0 clamp(65px,15vh,165px)}
 .home-launch{width:min(100%,680px);text-align:center;animation:home-enter .28s ease-out}
 .home-mark{width:max-content;margin:0 auto 21px}
-.home-mark svg{width:42px;height:42px;display:block}
+.home-mark .merge-logo{width:42px;height:42px;display:block}
 .home-launch h1{font-size:clamp(26px,2.15vw,35px);line-height:1.4;letter-spacing:-.035em;color:var(--black);font-weight:620;margin:0 0 26px;overflow-wrap:anywhere}
 .home-launch>p{margin:-12px 0 26px;font-size:14px;color:var(--caption)}
 .compose-actions,.home-foot,.compose-actions label,.compose-actions button,.pref-buttons,.pref-row>div{display:flex;align-items:center;gap:10px}
@@ -106,8 +106,7 @@
  --focus-wash:#243450;--focus-ink:#a7c4ff;--focus-line:#83a6f2;--gate-wash:#382b4d;--gate-ink:#d3b5fa;
  --pass-wash:#1c392e;--pass-ink:#8cdcba;--error-wash:#442828;--error-ink:#ffaaaa;--hold-wash:#423726;--hold-ink:#f4cf93;
 }
-[data-theme=dark] .merge-logo rect{fill:#eee}
-[data-theme=dark] .merge-logo path{stroke:#171717}
+[data-theme=dark] .merge-logo{border-radius:23%;outline:1px solid #ffffff26}
 [data-theme=dark] .cw-stats .cw-tag{background:var(--inset)}
 [data-theme=dark] .cw-vendor-icon,[data-theme=dark] .cw-source-icon,[data-theme=dark] .ax-monogram:has(svg){color:#252529;background:#f4f4f6;border-radius:6px}
 [data-theme=dark] .cw-vendor-icon svg{width:17px;height:17px}

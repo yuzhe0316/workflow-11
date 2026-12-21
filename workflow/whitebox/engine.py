@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -30,7 +30,10 @@ from uuid import uuid4
 from ..engine import InvalidOutput, WorkflowError, required_text
 from ..provider import ProviderError, supports_web_generation
 from ..store import utcnow
-from . import content, handlers, nodes, quality
+from ..architecture import GENERATED, SPLIT
+from . import content, handlers, nodes, quality, router, versions, experience
+from .request_ledger import Ledger
+
 
 LOGGER = logging.getLogger(__name__)
 
@@ -46,10 +49,16 @@ class WhiteboxError(WorkflowError):
     """白盒流水线的可预期错误。"""
 
 
+from . import stability
+
+
 class WhiteboxEngine:
     def __init__(self, store, root=None, provider=None):
         self.provider = provider or (lambda: None)
         self.store = store
+        self.ledger = Ledger(store)
+        versions.install(store)
+        self.full_access = set()  # Never restore host-wide access from persisted state.
         self.root = Path(root) if root else Path(store.path).resolve().parent / "whitebox"
         self._guard = Lock()
         self._run_locks: dict[str, RLock] = {}
@@ -67,26 +76,58 @@ class WhiteboxEngine:
         return state
 
     def _append(self, state, event_type, title, details=None, **kwargs):
+        if state.get("variant") in GENERATED and event_type not in ("agent.started", "artifact.created"):
+            stability.refresh(self, state)
         return self.store.append(state, event_type, title, details, **kwargs)
 
-    def run_provider(self, service_id="", model=""):
+    def recover_interrupted(self):
+        stability.recover(self)
+
+    def project_provider(self, state):
+        permission = state.get("permission", "")
+        if permission == "full" and state["id"] not in self.full_access:
+            raise WhiteboxError("完全访问授权已过期，请从桌面确认后再继续。", 403, "permission_expired")
+        return self.run_provider(state.get("service_id", ""), state.get("model", ""),
+                                 reasoning=state.get("reasoning", ""), permission=permission)
+
+    def run_provider(self, service_id="", model="", *, reasoning="", permission=""):
         hub = self.provider()
         if not service_id and not model:
             return hub
         if not hasattr(hub, "for_run"):
             raise WhiteboxError("当前环境不支持切换项目模型。", code="invalid_service")
         try:
+            if service_id == "@codex":
+                return hub.for_run(service_id, model, reasoning=reasoning, permission=permission)
             return hub.for_run(service_id, model)
         except ValueError as error:
             raise WhiteboxError(str(error), code="invalid_service") from None
 
     def create_run(self, title, idea, input_mode="own", review_policy="auto", source_id="", variant="web", revision="",
-                   *, service_id="", model=""):
-        if variant not in ("web", "cli", "custom"):
+                   *, service_id="", model="", request_limit=50, reasoning="", permission="", confirmed=False, architecture=None,
+                   resource_limits=None, previous_id=""):
+        if previous_id and (source_id or variant not in GENERATED):
+            raise WhiteboxError("沿用规格与重新规划只能选择一种。", code="invalid_source")
+        if previous_id:
+            source = self._load(previous_id)
+            if source["variant"] not in GENERATED:
+                raise WhiteboxError("原项目不支持跨架构迭代。", code="invalid_source")
+        if service_id == "@codex" and not model:
+            model = self.run_provider(service_id, model, reasoning=reasoning, permission=permission).selected_model
+        if permission == "full" and not confirmed:
+            raise WhiteboxError("请在桌面端确认完全访问范围。", 403, "permission_required")
+        if service_id != "@codex" and (permission or reasoning):
+            raise WhiteboxError("仅原生 Codex 支持推理强度与工具权限。")
+        if variant not in ("web", "cli", *GENERATED):
             raise WhiteboxError("不支持的交付版本。", code="invalid_variant")
-        if variant != "custom" and (service_id or model):
+        if variant in ("resource", "rest") and (not isinstance(architecture, dict) or
+                architecture.get("domain") not in ("reservation", "marketplace", "registry", "exchange") or
+                architecture.get("kind") != ("rest_api" if variant == "rest" else "split_web")):
+            raise WhiteboxError("请先通过对话确认工程形态与业务约束。", code="invalid_variant")
+        if variant not in GENERATED and (service_id or model):
             raise WhiteboxError("该流程不支持指定模型。", code="invalid_service")
-        if variant == "custom" and not supports_web_generation(self.run_provider(service_id, model)):
+        if (variant == "custom" or (variant in SPLIT and service_id)) and not supports_web_generation(
+                self.run_provider(service_id, model, reasoning=reasoning, permission=permission)):
             raise WhiteboxError("按需生成需要为所有网页研发角色配置可用的模型服务。", code="provider_required")
         if variant == "custom" and not source_id and not (idea or "").strip():
             raise WhiteboxError("请填写要生成的应用需求。", code="missing_idea")
@@ -95,7 +136,7 @@ class WhiteboxEngine:
                 source = self._load(source_id)
                 if source.get("flow") != "whitebox" or source["nodes"][2]["status"] != "completed":
                     raise WhiteboxError("请先完成方案设计。", code="missing_spec")
-                if (variant == "custom") != (source.get("variant") == "custom"):
+                if (variant == "custom") != (source.get("variant") == "custom") or variant in SPLIT or source.get("variant") in SPLIT:
                     raise WhiteboxError("按需项目与模板的规格不兼容，请新建运行。", code="invalid_variant")
                 idea, input_mode = source["idea"], source["input_mode"]
                 inherited = []
@@ -125,6 +166,9 @@ class WhiteboxEngine:
             "id": run_id,
             "variant": variant,
             "service_id": service_id,
+            "reasoning": reasoning,
+            "architecture": architecture,
+            "permission": permission,
             "model": model,
             "revision": revision,
             "multi_execution": True,
@@ -152,12 +196,47 @@ class WhiteboxEngine:
             "work_plan": [],
             "package": None,
         }
-        if variant == "custom":
-            from .custom import configure
+        if variant in GENERATED:
+            state["iteration_schema"] = 1
+            if variant == "custom":
+                from .custom import configure
+            else:
+                from .split import configure
+                state["storage_schema"] = 1
             configure(state)
+            state["request_limit"] = stability.limit(request_limit)
+            state["limits"] = stability.limits({} if resource_limits is None else resource_limits)
+            if source_id or previous_id:
+                # Replanning starts at intake and cannot carry forward a passing receipt.
+                prior = self.ledger.summary(source["id"], source.get("request_limit", 50), source.get("limits"))
+                state.update(budget_parent=source["id"], request_limit=prior["limit"], limits=prior["limits"])
+                if previous_id:
+                    try:
+                        router.replan(self, source, state)
+                        if variant in SPLIT:
+                            from . import component_update
+                            component_update.prepare(self, source, state)
+                    except (ValueError, OSError, KeyError, zipfile.BadZipFile) as error:
+                        raise WhiteboxError("无法核对旧版源码与归档，请先恢复原文件。", code="invalid_source") from error
+            if source_id:
+                if not architecture:
+                    state["architecture"] = source.get("architecture")
+                if state["architecture"]:
+                    try:
+                        router.inherit(self, source, state)
+                    except (ValueError, OSError, KeyError, zipfile.BadZipFile) as error:
+                        raise WhiteboxError("无法安全继承已封存版本，请先核对上版源码与交付包。", code="invalid_source") from error
+            if state.get("architecture") or variant in SPLIT:
+                state["experience"] = experience.select(self, state)
+            router.configure(state)
+            if state["architecture"] and variant == "custom":
+                from .convergence import policy
+                state["convergence"] = {"policy": policy(state["request_limit"])}
         self._workspace(state).mkdir(parents=True, exist_ok=True)
         if source_id:
             state.update(stage="planning", node="WB04")
+            if source.get("research"):
+                state["research"] = source["research"]
             for key in ("intake", "meeting", "spec"):
                 state[key] = source[key]
             state["orchestration"]["blocks"][0].update(status="completed", inherited_from=source_id)
@@ -168,7 +247,7 @@ class WhiteboxEngine:
             for item, data in inherited:
                 self._write_file(state, item["node"], item["kind"], item["path"], item["title"], data, item["summary"])
         self._append(state, "run.created", "新建白盒研发流水线", {
-            "to_node": state["node"], "source_id": source_id,
+            "to_node": state["node"], "source_id": source_id, "previous_id": previous_id,
             "status": "ready",
             "flow": nodes.WORKFLOW_ID,
             "node_count": len(nodes.NODES),
@@ -177,6 +256,8 @@ class WhiteboxEngine:
             "pipeline": [node["title"] for node in nodes.NODES],
             "blocks": [block["label"] for block in nodes.BLOCKS],
         })
+        if permission == "full":
+            self.full_access.add(run_id)
         return self.get_run(run_id)
 
     @staticmethod
@@ -232,6 +313,7 @@ class WhiteboxEngine:
 
     def list_runs(self):
         summaries = []
+        lineage = versions.index(self.store)
         for state in self.store.list_runs():
             if state.get("flow") != nodes.WORKFLOW_ID:
                 continue
@@ -239,6 +321,7 @@ class WhiteboxEngine:
             completed = sum(1 for node in node_list if node.get("status") == "completed")
             summaries.append({
                 "id": state.get("id"),
+                "lineage": lineage.get(state["id"]),
                 "flow": nodes.WORKFLOW_ID,
                 "title": state.get("title"),
                 "status": state.get("status"),
@@ -262,6 +345,7 @@ class WhiteboxEngine:
             if state.get("status") == "running":
                 raise WhiteboxError("节点正在执行，完成后再删除。", 409, "run_running")
             removed = self.store.delete_run(run_id)
+            self.full_access.discard(run_id)
         if not removed:
             raise WhiteboxError("没有找到该白盒运行。", 404, "not_found")
         shutil.rmtree(self._run_root(run_id), ignore_errors=True)
@@ -306,6 +390,18 @@ class WhiteboxEngine:
             state["node_label"] = node_list[-1]["title"] if node_list else "已完成"
         completed = sum(1 for node in node_list if node.get("status") == "completed")
         state["progress"] = {"completed": completed, "total": len(node_list)}
+        if at is None and state.get("variant") in GENERATED:
+            state["lineage"] = versions.index(self.store, run_id).get(run_id)
+            state["permission_expired"] = state.get("permission") == "full" and run_id not in self.full_access
+            stability.refresh(self, state)
+        if at is None and state.get("variant") in GENERATED and state.get("status") == "completed":
+            try:
+                self.package_bytes(run_id)
+            except WhiteboxError as error:
+                state.update(delivery_status="invalid", invalid_reason=str(error))
+            if state.get("delivery_status") == "verified":
+                state["verified_memory"] = router.project_memory(state)
+        state["resolution"] = stability.resolution(state)
         state["digest"] = self._digest(state)
         state["events"] = self.store.events(run_id, through=state["version"])
         state["replay"] = at is not None
@@ -315,13 +411,29 @@ class WhiteboxEngine:
     @staticmethod
     def _allowed_actions(state):
         status = state.get("status")
+        if state.get("variant") in GENERATED:
+            if status == "completed":
+                actions = ["check_browser"] if state["variant"] == "custom" and state.get("delivery_status") != "invalid" else []
+                if state.get("architecture"):
+                    actions.append("set_budget")
+                return actions
+            if status not in ("running", "cancelled"):
+                special = ["set_budget"]
+                if (state.get("budget") or {}).get("pending"):
+                    return special + ["acknowledge_pending", "cancel"]
+                if state.get("pause"):
+                    return special + (["retry"] if state["pause"]["reason"] == "stalled" else []) + ["cancel"]
+            else:
+                special = []
+        else:
+            special = []
         if status in ("completed", "cancelled", "running"):
             return []
         if status == "waiting_human":
-            return ["approve", "auto_continue", "cancel"]
+            return ["approve", "auto_continue", "cancel"] + special
         if status == "failed":
-            return ["retry", "run_all", "cancel"]
-        return ["run_all", "step", "cancel"]
+            return ["retry", "run_all", "cancel"] + special
+        return ["run_all", "step", "cancel"] + special
 
     @staticmethod
     def _digest(state):
@@ -380,6 +492,12 @@ class WhiteboxEngine:
                 # 只有用户主动放行或切换全自动才能离开确认点。
                 return self.get_run(run_id)
 
+            if state.get("variant") in GENERATED:
+                stability.refresh(self, state)
+                if state.get("permission") == "full" and run_id not in self.full_access:
+                    raise WhiteboxError("请在桌面端重新确认本项目的权限。", 403, "permission_required")
+                if state.get("pause"):
+                    raise WhiteboxError(state["pause"]["message"], 409, "run_paused")
             node = self._next_node(state)
             if node is None:
                 return self.get_run(run_id)
@@ -387,6 +505,7 @@ class WhiteboxEngine:
             node.update(
                 status="running",
                 attempt=int(node.get("attempt") or 0) + 1,
+                attempt_start=len(state["agent_runs"]),
                 started_at=node.get("started_at") or utcnow(),
                 finished_at=None,
                 error=None,
@@ -415,11 +534,26 @@ class WhiteboxEngine:
                         raise WhiteboxError("冻结规格缺失或已变更，停止执行。", 409, "invalid_spec")
                     state["spec_hash"] = frozen["sha256"]
                 node["proof"]["inputs"] = quality.handoff(state, node, workspace)
+                if node["id"] == "intake" and state.get("architecture"):
+                    self._artifact(state, "intake", "doc", "architecture.json", "需求与工程决策",
+                                   content.dump(state["architecture"]), state["architecture"]["reason"])
+                if state.get("variant") == "custom" and node["id"] == "review":
+                    from .custom import check_dom, check_logic
+                    for result in (check_dom(state["spec"], state["sources"]), check_logic(state["sources"])):
+                        if result.get("issue"):
+                            raise WhiteboxError(result["issue"], 409, "review_preflight")
                 if node["id"] == "release":
+                    if state.get("experience"):
+                        self._artifact(state, "release", "doc", "engineering-patterns.json",
+                                       "工程经验与适用条件", content.dump(experience.summary(state)),
+                                       "本项目采用的工程参考，交付结论以本轮证据为准")
                     ledger = quality.dossier(state, self.store.events(run_id))
                     self._artifact(state, "release", "review", "quality.json", "交付前验收记录",
                                    content.dump(ledger), "各节点文件摘要、检查编号、返修分工与人工决策")
-                if state.get("variant") == "custom":
+                if state.get("variant") in SPLIT:
+                    from .split import run_node
+                    run_node(self, state, node["id"])
+                elif state.get("variant") == "custom":
                     from .custom import run_node
                     run_node(self, state, node["id"])
                 else:
@@ -428,7 +562,14 @@ class WhiteboxEngine:
                 if failed:
                     labels = "、".join(check.get("label") or check.get("id") for check in failed)
                     raise WhiteboxError(f"节点检查未通过：{labels}", 409, "gate_blocked")
+                if node["id"] == "spec" and state.get("replan"):
+                    state["impact"] = router.impact(state)
+                    self._artifact(state, "spec", "doc", "impact.json", "版本变更与复验范围",
+                                   content.dump(state["impact"]), "按条款与入口比对，旧版通过结论不沿用")
+                if state["variant"] in GENERATED and node["id"] == "planning":
+                    router.record_plan(state)
                 quality.seal(state, node, workspace, start)
+                state.pop("failure_signature", None)
                 node.update(status="completed", finished_at=utcnow())
                 if not node.get("summary"):
                     node["summary"] = f"{node['title']}已完成。"
@@ -496,8 +637,8 @@ class WhiteboxEngine:
                     })
                 if following is None:
                     package = state.get("package") or {}
-                    self._append(state, "run.completed", "白盒研发流水线交付完成", {
-                        "decision": "released",
+                    self._append(state, "run.completed", "已封存预览，待浏览器验收" if state["variant"] == "custom" else "白盒研发流水线交付完成", {
+                        "decision": "preview" if state.get("variant") == "custom" else "released",
                         "request_id": package.get("id"),
                         "package": package.get("filename"),
                         "sha256": package.get("sha256"),
@@ -512,12 +653,17 @@ class WhiteboxEngine:
                 node["proof"].update(passed=False, reason=reason)
                 node.update(status="failed", finished_at=utcnow(), error=reason)
                 state.update(status="failed", error=reason)
+                if state.get("variant") in GENERATED:
+                    stability.failed(self, state, node, error)
+                    router.diagnose(state, node, error)
                 self._append(state, "node.failed", f"{node['code']} {node['title']}失败", {
                     "node_id": node["id"],
                     "code": node["code"],
                     "reason": reason,
                     "attempt": node["attempt"],
                 })
+            if state["status"] == "completed" and state["variant"] == "custom" and state.get("architecture"):
+                return stability.handle(self, state, "check_browser", "", None)
             return self.get_run(run_id)
 
     def _next_node(self, state):
@@ -580,6 +726,7 @@ class WhiteboxEngine:
             "run_all": "run_all", "run_auto": "run_all", "run_guided": "run_all",
             "step": "step", "advance": "step", "retry": "retry", "cancel": "cancel",
             "approve": "approve", "auto_continue": "auto_continue",
+            **{key: key for key in stability.COMMANDS},
         }.get(action)
         if canonical is None:
             raise WhiteboxError("白盒流水线不支持这个操作。", 400, "unsupported_action")
@@ -594,9 +741,20 @@ class WhiteboxEngine:
                     return self.get_run(run_id)
             if expected_version is not None and state["version"] != expected_version:
                 raise WhiteboxError("运行已更新，请刷新后再操作。", 409, "version_conflict")
+            if state.get("variant") in GENERATED:
+                stability.refresh(self, state)
+
             if canonical not in self._allowed_actions(state):
                 raise WhiteboxError("当前状态不支持这个操作。", 409, "action_not_allowed")
+            if state.get("permission") == "full" and canonical in ("run_all","step","retry","approve","auto_continue"):
+                if extra.get("confirm_full") is True:
+                    self.full_access.add(run_id)
+                if run_id not in self.full_access:
+                    raise WhiteboxError("请重新确认完全访问权限。", 403, "permission_required")
+            if canonical in stability.COMMANDS:
+                return stability.handle(self, state, canonical, note, command_id, extra.get("limits"))
             if canonical == "cancel":
+                state.pop("pause", None)
                 if state.get("status") == "cancelled":
                     return self.get_run(run_id)
                 state.update(status="cancelled", error=None)
@@ -611,14 +769,29 @@ class WhiteboxEngine:
                 failed = next((node for node in state.get("nodes") or [] if node.get("status") == "failed"), None)
                 if failed is None:
                     raise WhiteboxError("当前没有失败节点可重试。", 409, "nothing_to_retry")
+                if (state.get("pause") or {}).get("reason") == "stalled":
+                    stability.allow_retry(state, note)
                 if state.get("variant") == "custom" and failed["id"] == "review" and note.strip():
                     from .custom import record_observation
                     record_observation(self, state, note.strip())
+                if state.get("variant") in SPLIT and failed["id"] == "api_test":
+                    from .split import backend_revision
+                    revision = backend_revision(self, state, failed)
+                    if revision:
+                        state["backend_revision"] = revision
+                        failed.update(status="pending", error=None, summary="", checks=[], proof={})
+                        failed = self._node(state, "coding")
+                        state.update(status="ready", error=None, stage="coding", node=failed["code"])
+                        failed.update(status="pending", error=None, summary="", checks=[], artifact_ids=[])
+                        self._append(state, "node.started", "本地服务组件已修订，保留测试并重新装配", {
+                            "node_id": "coding", "retry": True, "revision": revision,
+                        }, command_id=command_id, action=canonical)
+                        return self.step(run_id)
                 failed.update(status="pending", error=None, summary="", checks=[], artifact_ids=[])
                 state.update(status="ready", error=None, stage=failed["id"], node=failed["code"])
                 self._append(state, "node.started", f"重试 {failed['code']} {failed['title']}", {
                     "node_id": failed["id"], "code": failed["code"], "retry": True,
-                })
+                }, command_id=command_id, action=canonical)
                 return self.step(run_id)
             if canonical == "step":
                 return self.step(run_id)
@@ -722,6 +895,20 @@ class WhiteboxEngine:
                     payload.update(unavailable=True, content="该版本文件已被替换或缺失，无法预览原始内容。")
         return payload
 
+    def preview_bytes(self, run_id):
+        from .preview import export
+        with self._lock(run_id):
+            state = self._load(run_id)
+            if state["variant"] == "custom":
+                stability.refresh(self, state)
+            if (state["status"] not in ("failed","cancelled","waiting_human","ready","completed")
+                    or state["variant"] not in GENERATED):
+                raise WhiteboxError("当前状态不支持导出阶段性成果。", 409, "no_preview")
+            try:
+                return export(state, self._workspace(state))
+            except (ValueError, OSError):
+                raise WhiteboxError("没有完整且与登记摘要一致的预览成果。", 409, "no_preview") from None
+
     def package_bytes(self, run_id):
         state = self._load(run_id)
         package = state.get("package") or {}
@@ -782,26 +969,47 @@ class WhiteboxEngine:
             f"{len(item.get('events') or [])} | {'闭合' if item.get('verified') else '未闭合'} |"
             for item in trace.get("requirements") or []
         ) or "| — | — | — | — | — | 尚未生成 |"
-        if state.get("variant") == "custom":
-            return f"""# {state["title"]} · 按需 Web 项目
+        if state.get("variant") in GENERATED:
+            label = {"finance": "校园财务", "resource": "操作页面、后端和数据库", "rest": "仅后端接口和数据库，无操作页面"}.get(state["variant"], "独立网页")
+            scope = (state["orchestration"]["router"]["strategy"] if state["variant"] in SPLIT
+                     else (state.get("browser_evidence") or {}).get("summary", "浏览器行为尚未实测，当前仅可作预览。"))
+            line = state.get("lineage") or {}
+            origin = f"V{line['parent_number']}" if line.get("parent_number") else line.get("parent") or "初始版本"
+            mode = "重新规划并验收" if state.get("replan") else "限定文件修改" if state.get("baseline") else "沿用规格" if state.get("source_id") else "首次设计"
+            patterns = "、".join(row["title"] for row in experience.summary(state))
+            update = state.get("component_update") or {}
+            component_note = ""
+            if update.get("status") in ("assembled", "planned"):
+                action = "已装配" if update["status"] == "assembled" else "计划装配"
+                component_note = (f"\n{action}　{'、'.join(update['changes'])}。"
+                                  f"新增或修改 {len(update['changed'])} 个源码文件，"
+                                  f"原样沿用 {len(update['retained'])} 个，移除 {len(update['removed'])} 个。"
+                                  "各版本使用独立数据库，所有验收均须重新执行。\n")
+            elif update:
+                component_note = "\n" + update["reason"] + "\n"
+            return f"""# {state["title"]} · {label}
 
-## 需求与变更
+项目版本 V{line.get('number', 1)} · {mode} · 来源 {origin}
+
+## {"模型整理的方案摘要" if (state.get("architecture") or {}).get("boundary") else "需求与变更"}
 {state["idea"]}
 
 {state.get("revision") or "无补充变更"}
+{component_note}
 
 | 编号 | 需求 | 优先级 | 验收条件 |
 | --- | --- | --- | --- |
 {req_table}
 
 ## 多角色编排与检查
+- 参考模式　{patterns or '本轮未记录'}。参考经验不代替当前交付包的独立验收。
 - 运行方式：{policy}
 - 决策记录：{audit}
 - 关键路径：{critical}
 - 预计工作量：{plan.get("total_hours", "—")} 人时
 - 已通过检查：{passed} / {len(checks)}
 - 源码复核：{review.get("summary", "待执行")}
-- 验证范围：静态结构、脚本语法与模型审阅，未自动运行网页。浏览器验收步骤见 solution/README.md。
+- {scope}
 
 | 编号 | 级别 | 类型 | 问题 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -975,7 +1183,7 @@ class WhiteboxEngine:
                 "node_id": node_id,
                 "block": block["id"],
                 "decision": "handoff",
-                "handoff": block["handoff"],
+                "handoff": item["handoff"],
             })
             return
 
@@ -1024,7 +1232,7 @@ class WhiteboxEngine:
                 "label": spec.get("label") or spec["role"],
                 "layer": spec.get("layer") or "worker",
                 "block": spec.get("block") or nodes.block_id_of(node_id),
-                "parent": spec.get("parent"),
+                "parent": spec.get("parent") or (f'{state["id"]}/{nodes.block_id_of(node_id)}/lead' if state.get("architecture") else None),
                 "status": "running",
                 "started_at": utcnow(),
                 "finished_at": None,
@@ -1057,9 +1265,15 @@ class WhiteboxEngine:
                 "instruction": spec["instruction"][:2000],
             })
 
-        def execute(step):
+        def execute(index):
+            step, actor = specs[index], records[index]
             try:
-                output = step["work"]()
+                if state.get("variant") in GENERATED:
+                    with self.ledger.track(state["id"], node_id, actor["role"], actor["id"],
+                                           state.get("request_limit", 50), state.get("limits")):
+                        output = step["work"]()
+                else:
+                    output = step["work"]()
                 if not isinstance(output, dict):
                     output = {"summary": str(output)}
             except ProviderError as error:
@@ -1069,15 +1283,21 @@ class WhiteboxEngine:
                 output = {"summary": f"{type(error).__name__}: {error}", "error": str(error)}
             return output, time.perf_counter(), utcnow()
 
-        if single:
-            outputs = [execute(specs[0])]
-        else:
-            with ThreadPoolExecutor(max_workers=min(8, max(1, len(specs)))) as pool:
-                outputs = list(pool.map(execute, specs))
+        def completed():
+            if single:
+                yield 0, execute(0)
+                return
+            parallel = state.get("orchestration", {}).get("router", {}).get("parallelism", 8)
+            with ThreadPoolExecutor(max_workers=min(parallel, max(1, len(specs)))) as pool:
+                tasks = {pool.submit(execute, i): i for i in range(len(specs))}
+                # Persist each finished seat immediately. Return records in dispatch order.
+                for task in as_completed(tasks):
+                    yield tasks[task], task.result()
 
         failures = []
         reasons = []
-        for index, (record, (output, ended, finished_at)) in enumerate(zip(records, outputs)):
+        for index, (output, ended, finished_at) in completed():
+            record = records[index]
             failed = bool(output.get("error"))
             record.update(
                 status="failed" if failed else "completed",
@@ -1105,7 +1325,7 @@ class WhiteboxEngine:
                 details["reason"] = output.get("error")
                 if output.get("_reason"):
                     details["failure_kind"] = output["_reason"]
-                if state.get("variant") == "custom" and output.get("error") not in reasons:
+                if state.get("variant") in GENERATED and output.get("error") not in reasons:
                     reasons.append(output["error"])
                 failures.append(record["label"])
                 self._append(state, "agent.failed", f"{record['label']}失败", details)

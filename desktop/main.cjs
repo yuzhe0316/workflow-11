@@ -1,7 +1,7 @@
 'use strict';
 
 // The renderer only speaks to this window's backend. No renderer Node access or generic IPC.
-const {app, BrowserWindow, dialog, Menu, session, shell} = require('electron');
+const {app, BrowserWindow, dialog, Menu, session, shell, nativeImage} = require('electron');
 const {spawn} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,8 +10,9 @@ const {createInterface} = require('node:readline');
 const home = path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'Heliu');
 const projects = path.join(home, 'Data');
 const profile = path.join(home, 'Profile');
+const appId = 'Heliu.Workbench';
 app.setName('合流');
-app.setAppUserModelId('Heliu.Workbench');
+app.setAppUserModelId(appId);
 fs.mkdirSync(profile, {recursive:true});
 app.setPath('userData',profile);
 app.setPath('sessionData',profile);
@@ -126,13 +127,22 @@ async function run(){
     reply({requestHeaders:req.requestHeaders});
   });
   menus();
+  const iconFile=path.join(__dirname,'heliu.ico');
+  const windowIcon=nativeImage.createFromPath(path.join(__dirname,'backend','frontend','heliu.png'));
   win=new BrowserWindow({
     title:'合流',width:1480,height:940,minWidth:1048,minHeight:690,
-    backgroundColor:'#fafafa',icon:path.join(__dirname,'heliu.ico'),
+    backgroundColor:'#fafafa',icon:windowIcon.isEmpty()?iconFile:windowIcon,
     show:false,autoHideMenuBar:true,
     webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,
       webviewTag:false,devTools:false,spellcheck:false}
   });
+  if(process.platform==='win32'){
+    // Bind pinned and running windows to the same identity as the installed shortcut.
+    win.setAppDetails({
+      appId,appIconPath:iconFile,appIconIndex:0,
+      relaunchCommand:'"'+process.execPath+'"',relaunchDisplayName:app.getName()
+    });
+  }
   win.webContents.on('will-navigate',(event,url)=>{if(!own(url))event.preventDefault();});
   win.webContents.on('will-redirect',(event,url)=>{if(!own(url))event.preventDefault();});
   win.webContents.setWindowOpenHandler(({url})=>{
@@ -144,7 +154,10 @@ async function run(){
     return {action:'deny'};
   });
   win.on('closed',()=>{win=null;});
-  win.once('ready-to-show',foreground);
+  win.once('ready-to-show',()=>{
+    if (process.platform==='win32'&&!windowIcon.isEmpty()) win.setIcon(windowIcon);
+    foreground();
+  });
   await win.loadURL(origin+'/#home');
   foreground();
 }

@@ -1,11 +1,10 @@
 """白盒交接契约。验证实际文件、需求分配与独立复验，分开记录人工决策。"""
 
 from hashlib import sha256
-from pathlib import Path
 
-
-class EvidenceError(ValueError):
-    """该节点不得放行，保留上游证据并允许原地重试。"""
+from ..architecture import SPLIT
+from . import contracts
+from .contracts import EvidenceError
 
 
 # 每个节点必须在本次执行中给出的核心产物。其他报告也参与交接校验。
@@ -40,13 +39,14 @@ def inventory(state, root):
                 raise EvidenceError(f"工作区存在未登记文件 · {relative}")
     for name, item in current.items():
         path = root / name
-        if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
+        if (not path.resolve().is_relative_to(root.resolve()) or not path.is_file()
+                or path.stat().st_nlink != 1):
             raise EvidenceError(f"{item['id']} 产物缺失 · {name}。恢复后重试当前节点。")
         data = path.read_bytes()
         # 1.1 以前按写入前的文本计摘要，Windows 将 LF 写成了 CRLF。
         if not item.get("byte_exact"):
             data = data.replace(b"\r\n", b"\n")
-        if sha256(data).hexdigest() != item["sha256"]:
+        if sha256(data).hexdigest() != item["sha256"] or len(data) != item.get("size", len(data)):
             raise EvidenceError(f"{item['id']} 产物与登记版本不一致 · {name}。请恢复该版本后重试，或从方案创建新迭代。")
     return current
 
@@ -55,6 +55,16 @@ def check_plan(state):
     requirements = state["spec"]["requirements"]
     ids = {r["id"] for r in requirements}
     tasks = state["plan"]["tasks"]
+    for task in tasks:
+        if not (isinstance(task.get("id"), str) and task["id"].strip()
+                and isinstance(task.get("title"), str) and task["title"].strip()
+                and (task.get("role") or task.get("path"))):
+            raise EvidenceError("任务缺少编号、目标或责任分工")
+        for field in ("depends_on", "requirement_ids"):
+            values = task.get(field)
+            if (not isinstance(values, list) or not all(isinstance(v, str) and v for v in values)
+                    or len(values) != len(set(values))):
+                raise EvidenceError(f"{task['id']} 的依赖或需求编号无效")
     graph = {t["id"]: set(t["depends_on"]) for t in tasks}
     if not tasks or len(graph) != len(tasks) or tasks != state["work_plan"]:
         raise EvidenceError("任务编号重复、为空或分工与计划不一致")
@@ -80,6 +90,8 @@ def check_closures(state):
     if (state.get("review") or {}).get("verdict") != "pass":
         raise EvidenceError("未获得审查通过结论")
     seen = set()
+    actors = {a["actor_id"]: a["role"] for a in state.get("agent_runs", [])
+              if a.get("node") == "review" and a.get("status") == "completed" and a.get("actor_id")}
     for d in state["defects"]:
         key = d.get("id")
         proof = d.get("verification")
@@ -87,9 +99,12 @@ def check_closures(state):
             verified = proof.get("passed") is True and bool(proof.get("evidence"))
         else:
             verified = isinstance(proof, str) and bool(proof.strip()) and bool(d.get("evidence"))
+        fixer = d.get("file") or ("fixer_" + str(key).lower().replace("-", "_"))
         if (not key or key in seen or d.get("status") != "closed" or not verified
                 or not d.get("fix_agent_id") or not d.get("verify_agent_id")
-                or d["fix_agent_id"] == d["verify_agent_id"]):
+                or d["fix_agent_id"] == d["verify_agent_id"]
+                or (actors and (actors.get(d["fix_agent_id"]) != fixer
+                                or actors.get(d["verify_agent_id"]) != d.get("seat")))):
             raise EvidenceError(f"缺陷 {key or '编号缺失'} 尚未独立复验或证据不完整")
         seen.add(key)
 
@@ -102,6 +117,7 @@ def handoff(state, node, root):
                 or not all(c.get("passed") for c in source["checks"])):
             raise EvidenceError(f"{source['code']} 尚未完成验收")
     current = inventory(state, root)
+    contracts.accept_input(state, node, root)
     if node["id"] == "release":
         check_closures(state)
     return len(current)
@@ -111,6 +127,9 @@ def seal(state, node, root, start):
     records = state["artifacts"][start:]
     paths = {a["path"] for a in records if a["node"] == node["id"] and a["size"]}
     required = OUTPUTS[node["id"]][state["variant"] == "custom"].split()
+    if state["variant"] in SPLIT:
+        from .split import outputs
+        required = outputs(state).get(node["id"], OUTPUTS[node["id"]][0]).split()
     for name in required:
         if (name if "/" in name else "artifacts/" + name) not in paths:
             raise EvidenceError("本轮缺少必要产物 · " + name)
@@ -118,8 +137,9 @@ def seal(state, node, root, start):
         raise EvidenceError("没有通过本节点的检查")
     if node["id"] == "spec":
         rows = state["spec"]["requirements"]
-        if (not rows or len({r["id"] for r in rows}) != len(rows)
-                or any(not str(r.get("acceptance") or "").strip() for r in rows)):
+        if (not rows or not all(isinstance(r.get(k), str) and r[k].strip()
+                                for r in rows for k in ("id", "title", "acceptance"))
+                or len({r["id"] for r in rows}) != len(rows)):
             raise EvidenceError("每项需求必须有独立编号和明确的验收条件")
     if node["id"] == "planning":
         check_plan(state)
@@ -130,8 +150,10 @@ def seal(state, node, root, start):
         if not package.get("verified") or not package.get("sha256"):
             raise EvidenceError("交付包缺少封存复验结果")
     current = inventory(state, root)
+    node["proof"]["output_ids"] = [a["id"] for a in records]
+    contracts.accept_output(state, node, root)
     manifest = "\n".join(f"{a['sha256']}  {name}" for name, a in sorted(current.items()))
-    node["proof"].update(passed=True, files=len(current), output_ids=[a["id"] for a in records],
+    node["proof"].update(passed=True, files=len(current),
                          digest=sha256(manifest.encode("utf-8")).hexdigest())
 
 
@@ -140,7 +162,15 @@ def dossier(state, events):
     return {
         "run_id": state["id"], "variant": state["variant"], "policy": state["review_policy"],
         "scope": "网页静态检查与模型审阅，浏览器交互待验收" if state["variant"] == "custom"
+                 else "REST API · HTTP 接口与持久化复验" if state["variant"] == "rest"
+                 else "前后端分离 · 业务事务与浏览器联调" if state["variant"] == "resource"
+                 else "校园财务 · HTTP 事务与浏览器对账" if state["variant"] == "finance"
                  else "需求看板 Python 接口、命令行与自动化回归",
+        "contracts": state.get("contracts"),
+        "parent": state.get("budget_parent"),
+        "impact": state.get("impact"),
+        "changes": state.get("change_report"),
+        "component_update": state.get("component_update"),
         "stages": [dict(code=n["code"], title=n["title"], proof=n.get("proof"),
                         checks=[c["id"] for c in n["checks"]])
                    for n in state["nodes"] if n["status"] == "completed"],

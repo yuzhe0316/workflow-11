@@ -25,7 +25,7 @@
   .content .topbar,.content:has(.crew,.control-host) .topbar{padding:0 20px;background:var(--shell-surface,#fff);color:var(--desk-ink);border-bottom:1px solid var(--desk-edge);backdrop-filter:none}
   .masthead{min-width:0}
   .masthead .brand{position:fixed;left:0;top:0;width:var(--rail);height:var(--topbar-height);background:var(--desk-soft);color:var(--desk-ink);font-size:18px;letter-spacing:.01em;padding:0 19px;gap:10px;border-right:1px solid var(--desk-edge);margin:0}
-  .masthead .brand svg{height:27px;width:27px}
+  .masthead .brand .merge-logo{height:27px;width:27px;display:block;flex:none}
   .desk-hidden .masthead .brand{display:none}
   #toggle-nav{color:var(--desk-quiet);padding:7px;border-radius:6px;border:0;background:none}
   #project-current{margin:0;font-size:14px;padding:6px 8px;border:none;color:var(--desk-ink);border-radius:6px}

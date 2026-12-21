@@ -7,11 +7,13 @@
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="description" content="第11组多智能体软件工程工作台">
+  <link rel="icon" type="image/png" sizes="256x256" href="/heliu.png">
   <title>合流 · 多智能体工作台</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/agent-access.css">
   <link rel="stylesheet" href="/shell.css">
   <link rel="stylesheet" href="/quality.css">
+  <link rel="stylesheet" href="/showcase.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -19,7 +21,7 @@
   <div class="workspace">
     <div class="content">
       <header class="topbar">
-        <div class="masthead"><a class="brand" href="#home" aria-label="合流工作台首页"><svg class="merge-logo" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#171717"/><path d="M7 11c9 0 9 10 18 10M7 21c9 0 9-10 18-10" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path d="M7 16h18" stroke="white" stroke-width="2.4" stroke-linecap="round"/></svg>合流</a>
+        <div class="masthead"><a class="brand" href="#home" aria-label="合流工作台首页"><img class="merge-logo" src="/heliu.png" width="27" height="27" alt="" aria-hidden="true">合流</a>
           <button type="button" class="desk-only" id="toggle-nav" aria-label="切换侧栏" title="切换侧栏" aria-controls="navigation" aria-expanded="true"><span data-icon="panel"></span></button>
           <button id="project-current" type="button" aria-haspopup="dialog" title="切换项目与管理运行记录">选择项目</button><span class="desk-only" id="desk-crumb"></span>
         </div>
@@ -113,6 +115,13 @@
           <option value="style">登记布局与样式问题</option>
           <option value="logic">登记交互逻辑问题</option>
         </select></label>
+      </fieldset>
+      <fieldset id="budget-fields" hidden disabled>
+        <legend>可选用量限制</legend>
+        <label>Token<input name="tokens" type="number" min="1" max="1000000000000" placeholder="不限制"></label>
+        <label>费用（美元）<input name="usd" type="number" min="0.000001" step="any" placeholder="不限制"></label>
+        <label>累计执行秒数<input name="seconds" type="number" min="1" placeholder="不限制"></label>
+        <p>按服务回执核对，单次调用可能超出限制。设置上限后，缺少对应计量信息会暂停后续请求。</p>
       </fieldset>
       <label id="action-note-label">处理说明 <span id="action-note-hint">选填</span><textarea name="note" id="action-note" rows="4" maxlength="2000" placeholder="记录你的决定或补充信息。"></textarea></label>
       <p class="form-error" data-form-error role="alert" hidden></p>

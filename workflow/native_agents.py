@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -27,7 +28,7 @@ _NPM = {
     "gemini": "@google/gemini-cli/dist/index.js",
 }
 _NOTES = {
-    "codex": "使用本机 Codex 登录，临时只读会话。请先试连，调用可能计费。",
+    "codex": "使用本机 Codex 登录，默认只读。项目可单独设置工程权限，调用可能计费。",
     "claude": "无工具打印模式。启动服务前需设置 HELIU_CLAUDE_API_KEY，调用可能计费。",
     "pi": "使用本机 Pi 登录，关闭工具、扩展及会话保存。请先试连，调用可能计费。",
     "gemini": "禁用工具与扩展。启动服务前需设置 HELIU_GEMINI_API_KEY，调用可能计费。",
@@ -176,6 +177,33 @@ def native_drivers():
     return {info["driver"]: entry for _, info, entry in _scan() if info["driver"]}
 
 
+CODEX_EFFORTS = ("low", "medium", "high", "xhigh", "ultra")
+CODEX_SANDBOX = {"structured": "read-only", "project": "workspace-write", "full": "danger-full-access"}
+
+
+def codex_catalog(allowed):
+    """Only expose selectable identifiers, never account data, instructions or paths."""
+    available = any(entry.get("native") == "codex" for entry in allowed.values())
+    profile = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    efforts = {}
+    try:
+        with (profile / "models_cache.json").open("rb") as src:
+            raw = src.read(4_194_305)
+        rows = json.loads(raw)["models"] if len(raw) <= 4_194_304 else []
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        rows = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or row.get("visibility") != "list" or row.get("supported_in_api") is False:
+            continue
+        slug = row.get("slug")
+        if not isinstance(slug, str) or not re.fullmatch(r"(?:gpt-|codex-|o[1-9])[a-z0-9._-]{0,110}", slug):
+            continue
+        levels = row.get("supported_reasoning_levels")
+        levels = [item.get("effort") for item in levels if isinstance(item, dict)] if isinstance(levels, list) else []
+        efforts[slug] = [level for level in CODEX_EFFORTS if level in levels]
+    return {"available": available, "models": list(efforts) or ["default"], "efforts": efforts or {"default": []}}
+
+
 def validate_model(driver, model):
     if re.fullmatch(r"native-[a-z]+-[0-9a-f]{16}", driver) and not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9_./:@+-]{0,119}", model):
@@ -205,18 +233,22 @@ def _codex_proxy():
         return {}
 
 
-def prepare(agent, model, folder):
+def prepare(agent, model, folder, *, reasoning="", permission="structured"):
     """Prepare arguments and minimal per-agent env for an explicit generation."""
     from .provider import ProviderError
 
     args = [] if model == "default" else ["--model", model]
     if agent == "codex":
+        if permission not in CODEX_SANDBOX or reasoning not in ("", *CODEX_EFFORTS):
+            raise ProviderError("无效的 Codex 推理强度或项目权限。")
         profile = os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
         # Explorer launches with Windows Internet Settings, often without proxy
         # environment variables. Let Codex resolve each destination itself.
         network = ["-c", "features.respect_system_proxy=true"] if os.name == "nt" else []
-        return ["--disable", "shell_tool", "-c", "agents.enabled=false", *network, "exec", "--ignore-user-config",
-                "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", *args, "-"], {
+        tools = ["--disable", "shell_tool"] if permission == "structured" else []
+        effort = ["-c", f'model_reasoning_effort="{reasoning}"'] if reasoning else []
+        return [*tools, "-c", "agents.enabled=false", *network, *effort, "exec", "--ignore-user-config",
+                "--ephemeral", "--sandbox", CODEX_SANDBOX[permission], "--skip-git-repo-check", *args, "-"], {
                     "CODEX_HOME": profile, **_codex_proxy()}
     if agent == "pi":
         profile = os.environ.get("PI_CODING_AGENT_DIR") or str(Path.home() / ".pi/agent")

@@ -2,6 +2,7 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -59,8 +60,9 @@ def sync_application():
     copies = {ROOT / "desktop" / n: application / n for n in ("main.cjs", "package.json", "heliu.ico")}
     files = [ROOT / "app.py", ROOT / "workflow/report-template.docx", ROOT / "workflow/whitebox/board.html"]
     for folder, exts in (("config", {".json"}), ("workflow", {".py"}), ("workflow_runtime", {".py"}),
-                         ("frontend", {".html", ".css", ".js", ".svg"})):
-        files += [p for p in (ROOT / folder).rglob("*") if p.suffix in exts and p.is_file()]
+                         ("frontend", {".html", ".css", ".js", ".svg", ".png"})):
+        files += [p for p in (ROOT / folder).rglob("*") if p.suffix in exts and p.is_file()
+                  and not {"academic", "academic_template", "academic.py"}.intersection(p.relative_to(ROOT).parts)]
     copies.update({f: backend / f.relative_to(ROOT) for f in files})
     for source, dest in copies.items():
         if source.is_symlink() or not source.resolve().is_relative_to(ROOT):
@@ -73,7 +75,13 @@ def sync_application():
         with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False, suffix=".tmp") as out:
             out.write(source.read_bytes())
         Path(out.name).replace(dest)
-    return set(copies.values())
+    if __package__:
+        from .browser_runtime import sync_browser_runtime
+    else:
+        from browser_runtime import sync_browser_runtime
+    expected = set(copies.values())
+    expected.update(sync_browser_runtime(backend))
+    return expected
 
 
 def runtime_ready():
@@ -83,17 +91,31 @@ def runtime_ready():
 
 
 def build(args):
+    if os.name != "nt":
+        raise RuntimeError("请在 Windows 上构建 Windows 桌面版，以便嵌入并校验应用图标。")
+    if __package__:
+        from .windows_icon import icon_matches, install_executable
+    else:
+        from windows_icon import icon_matches, install_executable
     if PRODUCT.exists() and not (PRODUCT / ".heliu-build").is_file():
         raise ValueError("Choose a clean build folder. The target contains unrelated files.")
     refresh = args.runtime or not runtime_ready()
-    if refresh or not args.no_zip:
+    exe = PRODUCT / "Heliu.exe"
+    icon = (ROOT / "desktop/heliu.ico").read_bytes()
+    # Old builds used a renamed stock Electron binary. Check the actual resources
+    # even if the sidecar ICO is already current. Never rewrite on an ordinary launch.
+    rebuild_exe = refresh or not args.no_zip or not icon_matches(exe, icon)
+    if rebuild_exe:
         electron = checked(ELECTRON, args.electron)
+    if refresh or not args.no_zip:
         python = checked(PYTHON, args.python_zip)
     if refresh:
         PRODUCT.mkdir(parents=True, exist_ok=True)
         (PRODUCT / ".heliu-build").write_text("Heliu Windows x64\n", encoding="ascii")
-        runtime(electron, PRODUCT, {"resources/default_app.asar"})
-        (PRODUCT / "electron.exe").replace(PRODUCT / "Heliu.exe")
+    if rebuild_exe:
+        install_executable(electron, exe, icon)
+    if refresh:
+        runtime(electron, PRODUCT, {"resources/default_app.asar", "electron.exe"})
         # The Python child resolves the backend from its working directory.
         runtime(python, PRODUCT / "resources" / "python", {"python313._pth"})
     expected = sync_application()

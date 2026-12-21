@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from .local_driver import LocalDriver, drivers
 from .model_discovery import import_fields, matching_service
+from .native_agents import CODEX_SANDBOX, codex_catalog
 from .provider import AnthropicMessagesProvider, ChatCompletionsProvider, DemoProvider, ProviderError, _open_request
 
 
@@ -206,14 +207,40 @@ class ModelHub:
         self.offline = offline
         self.service_id = ""
         self.selected_model = ""
+        self.codex_driver = ""
+        self.reasoning = ""
+        self.permission = "structured"
 
-    def for_run(self, service_id, model):
-        """A run can override the fallback route, never a user's explicit role binding."""
+    def for_run(self, service_id, model, *, reasoning="", permission=""):
+        """An explicit @codex run pins every seat. Other overrides only change the fallback."""
         if self.offline:
             raise ValueError("当前为强制离线模式，无法使用模型。")
         chosen = copy(self)
         chosen.service_id = _string(service_id, "服务编号", 80)
-        chosen.selected_model = _string(model, "模型名称", 120)
+        chosen.selected_model = _string(model, "模型名称", 120, empty=chosen.service_id == "@codex")
+        if chosen.service_id == "@codex":
+            # Match the desktop confirmation check exactly. Never normalize a
+            # different string into a privileged permission after that check.
+            if service_id != "@codex" or model != chosen.selected_model:
+                raise ValueError("请从本机 Codex 模型列表中选择可用模型。")
+            if permission not in ("", *CODEX_SANDBOX):
+                raise ValueError("无效的 Codex 项目权限。")
+            allowed = drivers()
+            info = codex_catalog(allowed)
+            if not info["available"]:
+                raise ValueError("未发现可用的本机 Codex CLI，请先安装并登录。")
+            chosen.codex_driver = next(key for key, entry in allowed.items() if entry.get("native") == "codex")
+            if not chosen.selected_model:
+                chosen.selected_model = ("gpt-6.3-astra" if "gpt-6.3-astra" in info["models"] else info["models"][0])
+            chosen.reasoning = reasoning
+            chosen.permission = permission or "structured"
+            if chosen.selected_model not in info["models"]:
+                raise ValueError("请从本机 Codex 模型列表中选择可用模型。")
+            if reasoning != "" and reasoning not in info["efforts"][chosen.selected_model]:
+                raise ValueError("当前 Codex 模型不支持该推理强度，请刷新后重选。")
+            return chosen
+        if reasoning != "" or permission not in ("", "structured"):
+            raise ValueError("请先选择本机 Codex 再设置推理强度和项目权限。")
         if not chosen.selected_model.isprintable():
             raise ValueError("模型名称包含无效字符。")
         if service_id == "@base":
@@ -232,13 +259,15 @@ class ModelHub:
         return self._mode(self.store.read().get("models", {}))
 
     def _mode(self, config):
-        if not self.offline and (config.get("default") or any(
+        if not self.offline and (self.service_id == "@codex" or config.get("default") or any(
                 binding["service"] for binding in config.get("bindings", {}).values())):
             return "compatible"
         return getattr(self.base, "mode", "demo")
 
     @property
     def model_tiers(self):
+        if self.service_id == "@codex":
+            return dict.fromkeys(("economy", "balanced", "strong"), self.selected_model)
         config = self.store.read().get("models", {})
         if config.get("default") and not self.offline:
             return _client(_service(config, config["default"])).model_tiers
@@ -251,6 +280,9 @@ class ModelHub:
     def public(self):
         config = self.store.read().get("models", {})
         allowed = drivers()
+        codex = codex_catalog(allowed)
+        if self.offline:
+            codex["available"] = False
         services = [{**{k: s[k] for k in ("id", "name", "url", "model", "enabled", "json_mode")},
                      "project_tokens": s.get("project_tokens"),
                      "transport": s.get("transport", "http"), "driver": s.get("driver", ""),
@@ -261,16 +293,18 @@ class ModelHub:
         base_mode = getattr(self.base, "mode", "demo")
         if base_mode in LIVE_MODES:
             active.add("")
+        if self.service_id == "@codex" and allowed.get(self.codex_driver, {}).get("native") == "codex":
+            active.add("@codex")
         default = ("" if self.service_id == "@base" else self.service_id or config.get("default", ""))
         roles = []
         for role_id, labels in ROLES.items():
             binding = config.get("bindings", {}).get(role_id, {})
-            service = binding.get("service", "")
+            service = "@codex" if self.service_id == "@codex" else binding.get("service", "")
             roles.append({"id": role_id, **labels, "service": service, "prompt": binding.get("prompt", ""),
                           "memory": binding.get("memory", ""),
                           "ready": not self.offline and (service or default) in active})
         return {
-            "mode": self._mode(config), "offline": self.offline,
+            "mode": self._mode(config), "offline": self.offline, "codex": codex,
             "drivers": [{"id": key, "name": item["name"]} for key, item in allowed.items()],
             "base": {"mode": base_mode, "model": getattr(self.base, "model_tiers", {}).get("balanced", "")},
             "default": default, "services": services, "roles": roles,
@@ -364,13 +398,17 @@ class ModelHub:
             raise ProviderError("无法匹配该模型角色。")
         config = self.store.read().get("models", {})
         binding = config.get("bindings", {}).get(seat, {})
-        if payload.get("kind") == "conversation" and self.service_id:
+        if payload.get("kind") == "conversation" and self.service_id and self.service_id != "@codex":
             binding = {}
         fallback = "" if self.service_id == "@base" else self.service_id or config.get("default", "")
         service_id = binding.get("service") or fallback
         provider = self.base
         service = {}
-        if service_id and not self.offline:
+        if self.service_id == "@codex" and not self.offline:
+            service = {"id": "@codex", "model": self.selected_model, "transport": "cli", "driver": self.codex_driver}
+            provider = LocalDriver(self.codex_driver, self.selected_model,
+                                   codex={"reasoning": self.reasoning, "permission": self.permission})
+        elif service_id and not self.offline:
             try:
                 service = _service(config, service_id, enabled=True)
                 if self.service_id and not binding.get("service"):
@@ -401,10 +439,12 @@ class ModelHub:
         provider, role, prompt, data, service, binding = self._resolve(role, instruction, payload)
         model = service.get("model") or provider.model_tiers["balanced"]
         route = {k: service.get(k) for k in ("id", "url", "driver", "transport", "protocol", "json_mode")}
+        if self.service_id == "@codex":
+            route.update(reasoning=self.reasoning, permission=self.permission)
         # Store only a digest. Keys never enter the identity or the project.
         identity = [route, model, prompt, data.get("role_memory", "")]
         signature = sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         # Old WB05 snapshots have the pinned model, but no role settings digest.
-        pinned = (bool(self.service_id) and self.selected_model == model and
+        pinned = (bool(self.service_id) and self.service_id != "@codex" and self.selected_model == model and
                   not any(binding.get(k) for k in ("service", "prompt", "memory")))
         return partial(provider.generate, role, prompt, data, "balanced"), signature, model, pinned

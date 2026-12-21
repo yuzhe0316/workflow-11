@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN" data-accent="indigo" data-start="schedule">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>教务系统</title>
+  <meta name="description" content="查询本学期课程与上课安排，办理选退课，录入和查询课程成绩。">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:,">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a href="#main" class="skip">跳至主内容</a>
+  <header>
+    <div class="frame">
+      <div class="brand">
+        <svg width="37" height="37" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true">
+          <path d="M2 10c6 0 12 2 16 6v20C13 32 9 31 2 31zm36 0c-6 0-12 2-16 6v20c5-4 9-5 16-5z"/>
+          <path d="M20 1l2.4 5.6L28 9l-5.6 2.4L20 17l-2.4-5.6L12 9l5.6-2.4z"/>
+        </svg>
+        <strong>教务系统</strong>
+      </div>
+      <nav aria-label="教务导航">
+        <button id="navSchedule" data-page="schedule"><i data-icon="calendar"></i>周课表</button>
+        <button id="navCourses" data-page="courses"><i data-icon="books"></i>课程中心</button>
+        <button id="navGrades" data-page="grades"><i data-icon="grades"></i>课程成绩</button>
+      </nav>
+      <div class="user">
+        <span id="avatar" aria-hidden="true"></span><strong id="name"></strong>
+        <label class="select"><select id="role" aria-label="切换演示角色">
+          <option value="student">学生视角</option><option value="teacher">教师视角</option>
+        </select><i data-icon="chevron"></i></label>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="frame" tabindex="-1">
+    <div id="loading" role="status">正在读取本学期课程…</div>
+    <div id="error" role="alert" hidden><span id="message"></span><button id="retry">重新读取</button></div>
+    <div id="content" hidden>
+      <div class="heading">
+        <h1 id="heading"></h1>
+        <span id="term"></span>
+        <div id="scheduleTools" class="tools">
+          <div class="segmented">
+            <button id="gridView" aria-pressed="true"><i data-icon="grid"></i>课表</button>
+            <button id="listView" aria-pressed="false"><i data-icon="list"></i>列表</button>
+          </div>
+          <button id="choose" class="primary" data-page="courses"><i data-icon="plus"></i>选修课程</button>
+        </div>
+        <div id="totals"></div>
+      </div>
+      <section id="schedule" aria-label="周课表">
+        <article class="paper schedulePaper">
+          <div id="weekGrid"></div>
+          <div id="weekList" hidden></div>
+        </article>
+        <aside>
+          <article class="summary">
+            <svg class="art" viewBox="0 0 185 180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.15">
+              <path d="M8 173h176M16 165h145m-131-8h119M41 149h98M32 96h116l-4 6H36zM39 95l51-27 51 27M55 95l35-18 35 18M44 107h92M52 111v34m7 0v-34m15 0v34m7 0v-34m17 0v34m7 0v-34m15 0v34m7 0v-34"/>
+              <path d="M68 79V44h44v35M63 43h54M70 38q0-20 20-22 20 2 20 22zM76 38c0-28 28-28 28 0M90 16V3m0 2h15l-4 3 4 3H90M90 52v6l5 2m43 57h45m-45 7h45m-38 5v23m10-23v23m10-23v23M8 118h33M8 124h33m-11 6v21m-9-21v21"/>
+              <circle cx="90" cy="58" r="10"/>
+            </svg>
+            <div id="profile"></div>
+            <div class="numbers">
+              <div><span id="countTitle">已选课程</span><strong id="selectedCount"></strong>门</div>
+              <div><span>学分合计</span><strong id="credits"></strong>分</div>
+            </div>
+          </article>
+          <article class="paper selected">
+            <div class="sectionHead">
+              <h2 id="selectedTitle">已选课程</h2>
+              <button class="link" id="manage">管理<i data-icon="arrow"></i></button>
+            </div>
+            <div id="selectedRows"></div>
+          </article>
+          <article id="availability" class="paper"></article>
+        </aside>
+      </section>
+      <section class="paper" id="courses" hidden>
+        <div class="toolbar">
+          <label class="search"><i data-icon="search"></i>
+            <input type="search" id="courseSearch" placeholder="搜索课程名称、课号或教师" aria-label="课程检索">
+          </label>
+          <label class="select"><select id="departmentFilter" aria-label="筛选院系"></select><i data-icon="chevron"></i></label>
+          <label class="select"><select id="dayFilter" aria-label="筛选星期"></select><i data-icon="chevron"></i></label>
+          <label class="select"><select id="timeFilter" aria-label="筛选节次"></select><i data-icon="chevron"></i></label>
+          <button id="reset" class="link"><i data-icon="reset"></i>重置</button>
+        </div>
+        <div class="sectionHead">
+          <div id="filters"></div>
+          <small id="matches" aria-live="polite"></small>
+        </div>
+        <table aria-label="课程目录">
+          <thead><tr><th>课程 / 课号</th><th>授课教师</th><th>学分</th><th>上课安排</th>
+            <th>教室</th><th>已选 / 容量</th><th>状态</th><th id="actionLabel">操作</th></tr></thead>
+          <tbody id="courseRows"></tbody>
+        </table>
+      </section>
+      <section id="grades" class="paper" hidden>
+        <div class="sectionHead"><h2 id="gradeTitle"></h2><span id="gradeInfo"></span></div>
+        <div id="gradeError" role="alert"></div>
+        <table aria-label="课程成绩">
+          <thead id="gradeHead"></thead><tbody id="gradeRows"></tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+  <dialog id="confirmDialog" aria-labelledby="dialogTitle">
+    <div class="sectionHead"><h2 id="dialogTitle"></h2><button class="quiet" id="dismiss" aria-label="关闭"><i data-icon="close"></i></button></div>
+    <div id="steps"></div>
+    <div id="courseDetails"></div>
+    <div id="resultMessage" role="status" hidden></div>
+    <div class="actions">
+      <button id="cancel">取消</button><button id="confirmAction" class="primary"></button>
+      <button id="closeResult" class="primary" hidden>完成</button>
+    </div>
+  </dialog>
+  <div role="status" id="notice" hidden></div>
+</body>
+</html>

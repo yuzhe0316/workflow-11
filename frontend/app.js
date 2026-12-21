@@ -1,4 +1,5 @@
 import {createShell, settingsViews, isSettings} from './shell.js';
+import {showVersions,versionBar,deliveryLabel} from './versions.js';
 import {teamPage, project, icon, renderChrome, studioPage, mountStudio, selectTask,
         seats, stanceLabels, verdictLabels, discussionRounds, requirementTrail, reportMarkdown} from './insights.js';
 
@@ -26,6 +27,10 @@ const whiteboxByCode = new Map(whiteboxNodes.map(node => [node[1], node]));
 
 const extraViews = {agents:'Agent 接入',roles:'Agent 角色',services:'API 服务',mcp:'MCP 工具',journal:'项目档案'};
 import {qualityPage, checkpoint} from './quality.js';
+import {verification} from './verification.js';
+import {monitor, elapsed, receiptChanged} from './monitor.js';
+import {diagnosis} from './diagnosis.js';
+import {fullWarning} from './composer.js';
 
 const views = {
   quality: '质量验收',
@@ -69,6 +74,7 @@ const actions = {
   advance: '只推进下一步', approve: '确认当前事项', return: '退回修订',
   run_guided: '推进到下一次确认', run_auto: '交给 AI 自动推进', delegate: '这一步交给 AI',
   auto_continue: '跳过人工确认，自动完成后续步骤',
+  check_browser:'运行浏览器验收', set_budget:'调整本轮请求上限', acknowledge_pending:'确认已核对回执',
   run_all: '推进至下一关卡或完成', step: '推进下一节点', retry: '重试当前节点',
   resume_automation: '从断点继续',
   pause_after_step: '本步结束后暂停',
@@ -89,6 +95,10 @@ const state = {
 const backgroundActions = new Set(['run_auto', 'run_guided', 'resume_automation']);
 
 const root = document.querySelector('#main');
+window.setInterval(()=>{
+  if (!document.hidden) for (const el of root.querySelectorAll('[data-request-start]'))
+    el.textContent=elapsed(el.dataset.requestStart);
+},1000);
 const navigation = document.querySelector('#navigation');
 const runList = document.querySelector('#run-list');
 const actionDialog = document.querySelector('#action-dialog');
@@ -259,6 +269,11 @@ function syncRun(run) {
   if (state.run?.id === run.id && state.run.version > run.version) return;
   shell.observe(run,state.run);
   state.run = run;
+  if(run.lineage){
+    for(const item of state.runs){
+      if(item.lineage?.project===run.lineage.project)item.lineage.head=run.lineage.head;
+    }
+  }
   if (run.flow === 'whitebox' && (!state.wbNode || state.wbDetail?.run_id !== run.id)) {
     state.wbNode = run.stage || run.phases?.[0]?.id || 'intake';
   }
@@ -287,14 +302,24 @@ function observeActiveRun() {
         state.runs = array(snapshot.runs);
         renderSide();
         const summary = state.runs.find(run => run.id === current.id);
-        if (!summary || summary.version <= current.version) { observeActiveRun(); return; }
+        if (!summary || (summary.version <= current.version && summary.lineage?.head===current.lineage?.head)) { observeActiveRun(); return; }
       }
       const fresh = active ? unwrap(snapshot) : unwrap(await api(apiRun(current.id)));
       if (generation !== observationGeneration || state.busy) return;
-      if (fresh.version > current.version || Boolean(fresh.pause_requested) !== Boolean(current.pause_requested)) {
+      if (fresh.version > current.version || fresh.lineage?.head!==current.lineage?.head ||
+          fresh.automatic_active!==current.automatic_active || fresh.status!==current.status ||
+          receiptChanged(current.budget,fresh.budget) ||
+          Boolean(fresh.pause_requested) !== Boolean(current.pause_requested)) {
         syncRun(fresh);
         if (!state.replay) renderLive();
-      } else observeActiveRun();
+      } else {
+        if(fresh.budget && !state.replay && state.view==='team'){
+          current.budget=fresh.budget;
+          const clock=root.querySelector('[data-total-seconds]');
+          if(clock)clock.textContent=Math.round(fresh.budget.elapsed_seconds).toLocaleString('zh-CN');
+        }
+        observeActiveRun();
+      }
     } catch {
       if (generation === observationGeneration) observeActiveRun();
     }
@@ -360,12 +385,18 @@ function journey(run) {
   const phases = array(run?.phases);
   const outputs = ['需求基线','共识与决议','接口契约与验收条件','依赖图与关键路径','测试计划与风险清单','源码与单测结果','接口测试报告','端到端验证记录','补丁与回归证据','冷启动与校验和'];
   const custom = run?.variant==='custom';
+  if (run?.variant==='rest') outputs.splice(3,7,'接口与事务分工','数据与权限约束','API · SQLite','接口与并发回归','独立 HTTP 复验','逐项证据核对','解压冷启动');
+  if (run?.variant==='resource') outputs.splice(3,7,'接口、页面与数据分工','占用与取消规则','前端 · API · SQLite','接口与并发回归','双用户交互','逐项证据核对','解压冷启动');
+  if (run?.variant==='finance') outputs.splice(3,7,'接口、页面与数据分工','角色与金额约束','前端 · API · SQLite','接口与并发回归','Edge 实测与对账','独立证据复核','解压冷启动');
   if (custom) outputs.splice(3,7,'文件分工与实现建议','编码约束','HTML · CSS · JS','静态检查结果','手动验收清单','修复与复审记录','ZIP 完整性');
   const seats = {1:['产品','架构','质疑'],4:['测试','风险','设计'],8:['产品','技术','安全']};
   if (!run || run.multi_execution) Object.assign(seats, {
     3:['拆解','排期','估算'], 5:custom?['结构','样式','交互']:['核心','入口','测试'],
     6:custom?['页面','语法']:['契约','边界'], 7:custom?['流程','边界']:['场景','验收']
   });
+  if (run?.variant==='rest') Object.assign(seats,{5:['接口','数据'],6:['事务','并发'],7:['权限','独立复验']});
+  if (run?.variant==='resource') Object.assign(seats,{5:['界面','样式','接口'],6:['事务','并发'],7:['占用','取消']});
+  if (run?.variant==='finance') Object.assign(seats,{5:['前端','后端','测试'],6:['预算','并发'],7:['报销','对账']});
   function branches(i) {
     if (!seats[i]) return '';
     const fork = '<svg viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true"><path d="M60 0V12 M20 12V9Q20 5 24 5H96Q100 5 100 9V12" fill="none" stroke="currentColor"/></svg>';
@@ -394,7 +425,7 @@ function journey(run) {
     const done = phases.slice(start,end).filter(p=>p.status==='completed').length;
     return `<header><b>${title}</b><span>${mode}</span><small>${run?done+' / ':''}${end-start} 节点</small></header>`;
   }
-  const finish = run?.package?.verified
+  const finish = run?.package?.verified && run.delivery_status!=='invalid'
     ? `<a class="route-end" href="${apiRun(run.id)}/package" download>✓ 下载 ZIP <small>${bytesText(run.package.size)}</small></a>`
     : '<div class="route-end">交付项目 <small>ZIP 源码包</small></div>';
   const spec = array(run?.artifacts).find(a=>a.node==='spec' && a.filename==='spec.json');
@@ -404,7 +435,7 @@ function journey(run) {
     <div class="handover"><b>↓　${spec?'规格已冻结':'设计交接'}</b>
     ${spec?`<button type="button" class="text-button" data-wb-open-node="spec" data-wb-tab="artifacts">spec.json · ${escape(spec.sha256.slice(0,12))} ↗</button>`:'需求基线 · 接口契约 · 验收条件'}
     ${run?.source_id?`<small>复用自 ${escape(run.source_id)}</small>`:''}
-    ${spec && !state.replay && !run.replay?`<button class="button button-small" type="button" data-fork ${state.busy?'disabled':''}>基于此方案迭代 ↗</button>`:''}</div>
+    ${spec && !run.lineage && !state.replay && !run.replay?`<button class="button button-small" type="button" data-fork ${state.busy?'disabled':''}>基于此方案迭代 ↗</button>`:''}</div>
     <section class="route-stage">${heading(3,10,'02　编排与交付','多 Agent · 分组协作')}
     <div class="build-path">${[3,4,5,6,7,8,9].map(step).join('')}${finish}</div></section>
     </div>`;
@@ -531,6 +562,7 @@ function whiteboxOutputs(run) {
 }
 
 function whiteboxDeliverables(run) {
+  if(run.delivery_status==='invalid')return panel('交付包已失效',blank('文件与封存记录不一致，请恢复原始 ZIP 后再验证。'));
   const pkg = run.package;
   const trace = (run.traceability || {}).summary || {};
   const cold = (pkg || {}).cold_start || {};
@@ -550,16 +582,18 @@ function whiteboxDeliverables(run) {
   if (run.variant==='custom') checks.splice(2,3,
     ['静态检查', run.phases[6].status==='completed','核对 DOM 入口与脚本语法'],
     ['三席源码复审',run.review?.verdict==='pass',run.review?.summary || '等待审查'],
-    ['浏览器验收',false,trace.browser_probes
+    ['浏览器验收',run.delivery_status==='verified',run.browser_evidence?.summary || (trace.browser_probes
       ? `${trace.browser_probes} 条交互用例待运行。按交付包内 solution/README.md 独立验收`
-      : '审阅后打开 solution/index.html，按 README 手动验证']);
+      : '审阅后打开 solution/index.html，按 README 手动验证')]);
+  if(['rest','resource'].includes(run.variant)) checks.splice(3,1,[run.variant==='rest'?'独立 HTTP 复验':'双用户浏览器复验',!!pkg?.cold_probe?.passed,pkg?.cold_probe?.summary||'待解压复验']);
+  if(run.variant==='finance') checks.splice(3,1,['审批与数据持久化',!!run.test_summary?.api?.passed,run.test_summary?.api?.passed?'已检查预算、并发和重新启动后的记录':'待执行']);
   const list = checks.map(([label, passed, detail]) => `<li class="${passed ? 'ok' : 'wait'}"><span class="wd-mark" aria-hidden="true">${passed ? '✓' : '·'}</span><div><strong>${escape(label)}</strong><small>${escape(detail)}</small></div></li>`).join('');
   const tools = pkg ? `<div class="wd-tools">
       <a class="button button-small" href="${apiRun(run.id)}/package" download>下载 ZIP ↗</a>
       <a class="button button-small button-secondary" href="${apiRun(run.id)}/traceability" download="traceability.json">追溯矩阵 JSON ↓</a>
       <a class="button button-small button-secondary" href="${apiRun(run.id)}/receipt" download="receipt.json">交付回执 JSON ↓</a>
     </div>` : '';
-  return panel('最终交付物', `<div class="wd">${list ? `<ul class="wd-checks">${list}</ul>` : ''}${tools}${files}${coldOutput}</div>`,
+  return panel(run.delivery_status==='preview'?'预览交付物':'最终交付物', `<div class="wd">${list ? `<ul class="wd-checks">${list}</ul>` : ''}${tools}${files}${coldOutput}</div>`,
     badge(pkg?.verified ? '可核对交付' : '待封存', pkg?.verified ? 'good' : 'warn'));
 }
 
@@ -695,7 +729,7 @@ function verificationFlow(run) {
   const steps = [
     ['需求', summary.requirements ?? array((run.spec || {}).requirements).length],
     ['任务', summary.tasks ?? array(run.work_plan).length],
-    run.variant === 'custom' ? ['待测用例', summary.browser_probes ?? run.browser_plan?.probes?.length ?? '—'] : ['测试', testCount],
+    run.variant === 'custom' ? ['交互用例', summary.browser_probes ?? run.browser_plan?.probes?.length ?? '—'] : ['测试', testCount],
     ['检查', summary.checks ?? array(run.checks).length],
     ['产物', summary.artifacts ?? array(run.artifacts).length],
     ['事件', summary.events ?? array(run.events).length],
@@ -841,7 +875,7 @@ function whiteboxInspector(run) {
   }
   return `<section class="wb-inspector panel" aria-label="节点检视器">
     <header class="wb-inspector-head"><div><div class="row-meta">${badge(phase.code || '')}${statusBadge(phase.status)}${detail ? badge(`${array(detail.agents).length} 次操作 · ${array(detail.artifacts).length} 产物`, 'info') : ''}</div><h2>${escape(phase.label || phase.title)}</h2><p>${escape(detail?.node?.summary || phase.summary || phase.description || '读取节点详情后显示执行摘要。')}</p></div>
-      ${run.package ? `<a class="button button-small button-secondary" href="${apiRun(run.id)}/package" download>下载 ZIP ↗</a>` : ''}</header>
+      ${run.package && run.delivery_status!=='invalid' ? `<a class="button button-small button-secondary" href="${apiRun(run.id)}/package" download>下载 ZIP ↗</a>` : ''}</header>
     ${run.executor_id ? stepNavigation(run, nodeId) : ''}
     <div class="wb-tabs" role="tablist">${tabs.map(([key, label]) => `<button type="button" class="wb-tab" data-wb-tab="${key}" role="tab" aria-selected="${state.wbTab === key}">${label}</button>`).join('')}</div>
     <div class="wb-inspector-body">${body}</div>
@@ -855,17 +889,17 @@ function whiteboxTraceabilityPanel(run) {
   const rows = array(trace.requirements).map(item => {
     const probes = array(item.probe_numbers);
     const cases = array(item.manual_cases);
-    const detail = web ? `<details class="wb-case-list"><summary>验收条件 · ${cases.length} 条手动步骤 · ${probes.length} 条待测用例</summary>
+    const detail = web ? `<details class="wb-case-list"><summary>验收条件 · ${cases.length} 条手动步骤 · ${probes.length} 条交互用例</summary>
       <p>${escape(item.acceptance || '')}</p>
       ${cases.map(line => `<p>${escape(line)}</p>`).join('')}
       ${probes.length ? `<p>交互用例编号　${escape(probes.join('、'))}</p>` : ''}
     </details>` : '';
     return `<li><span>${escape(item.id)}</span><strong>${escape(item.title || '')}</strong>
-      ${badge(item.verified ? (web ? '静态通过' : '已验证') : '未闭合', item.verified ? 'good' : 'warn')}
+      ${badge(item.verified ? (web ? item.browser_verified?'交互通过':'仅静态通过' : '已验证') : '未闭合', item.verified ? 'good' : 'warn')}
       <small>${escape((item.tasks || []).join('、'))} · ${escape((item.tests || []).join('、'))} · ${array(item.checks).length} 项检查 · ${array(item.events).length} 条事件</small>${detail}</li>`;
   }).join('');
   return panel('需求到证据的追溯矩阵', `<div class="wb-trace-head">
-      <p>${web ? '封存记录只包含静态检查和源码审阅。展开需求查看验收条件，浏览器结果需另行核对。' : '每条需求都能追到任务、检查、产物与事件。'}</p>
+      <p>${web ? '静态通过和交互通过分开记录。展开需求查看验收条件，实测结果见交付回执。' : '每条需求都能追到任务、检查、产物与事件。'}</p>
       ${web && summary.rejected_probes ? `<p>${number.format(summary.rejected_probes)} 条交互用例格式不符，请按清单手动复核。</p>` : ''}
       <div class="report-tools"><a class="text-button" href="${apiRun(run.id)}/traceability" download="traceability.json">追溯矩阵 JSON ↓</a><a class="text-button" href="${apiRun(run.id)}/receipt" download="receipt.json">交付回执 JSON ↓</a></div>
     </div>
@@ -930,7 +964,7 @@ function whiteboxOverview(run) {
   const cover = `<section class="run-cover wb-cover"><header><div class="cover-caption">${escape(run.flow_label || '白盒研发流水线')} <span>／</span> ${escape(run.node || '')}</div>
     <h1>${escape(run.title || '白盒流水线')}</h1><div class="cover-meta">${runStatusBadge(run)}<span>快照 v${escape(run.version)} · ${escape(date(run.updated_at))}</span></div></header>
     <div class="cover-stats">${stats.map(([label, value, unit]) => `<div><span>${label}</span><strong>${escape(value)} <small>${unit}</small></strong></div>`).join('')}</div></section>`;
-  return cover + (run.executor_id ? panel('全流程图', journey(run), badge(run.variant==='custom'?'按需生成 · Web':run.variant==='web'?'网页 + CLI':'Python CLI','info')) : whiteboxFlowchart(run))
+  return cover + (run.executor_id ? panel('全流程图', journey(run), badge(deliveryLabel(run.variant),'info')) : whiteboxFlowchart(run))
     + `<div class="wb-action-panel">${waitingBox(run)}${actionButtons(run)}</div>`
     + `<div class="wb-inspector-wrap">${whiteboxInspector(run)}</div>`
     + whiteboxDeliverables(run) + whiteboxTimeline(run) + verificationFlow(run) + whiteboxOutputs(run)
@@ -965,7 +999,7 @@ function whiteboxDelivery(run) {
 function waitingBox(run) {
   if (isWhitebox(run)) {
     if (run.status === 'failed') return `<div class="status-note bad"><strong>${escape(run.node_label || '当前节点')}执行失败</strong>${escape(run.error || '可在节点检视查看日志后重试。')}</div>`;
-    if (run.status === 'completed' && run.variant==='custom') return '<div class="status-note">源码复审与 ZIP 完整性验证已通过。解压后按 README 在浏览器中验收。</div>';
+    if (run.status === 'completed' && run.variant==='custom') return `<div class="status-note">${escape(run.browser_evidence?.summary || '已封存预览包。前往质量验收或交付中心运行浏览器验收。')}</div>`;
     if (run.status === 'completed') return '<div class="status-note">10 个节点已完成，ZIP 已封存并通过冷启动与跨进程持久化复验。可在下方查看追溯矩阵、交付回执与各节点证据。</div>';
     if (run.status === 'cancelled') return '<div class="status-note">这次白盒运行已取消。</div>';
     if (run.status === 'waiting_human' && run.waiting) return `<div class="status-note warn"><strong>${escape(run.waiting.title || '等待人工放行')}</strong>可选择仅放行本次，或跳过本次及后续人工确认。自动检查始终执行。${run.variant==='custom'?'继续生成可能产生模型费用。':''}</div>`;
@@ -985,7 +1019,7 @@ function waitingBox(run) {
 
 function actionButtons(run) {
   if (state.replay || run.replay) return '';
-  const allowed = [...actionSet(run)].filter(key => !['edit_requirement', 'pause_after_step', 'resume_automation', 'resume'].includes(key) && Object.hasOwn(actions, key));
+  const allowed = [...actionSet(run)].filter(key => !['check_browser','set_budget','acknowledge_pending','edit_requirement', 'pause_after_step', 'resume_automation', 'resume'].includes(key) && Object.hasOwn(actions, key));
   if (!allowed.length) return '';
   return `<div class="action-row">${allowed.map(action => {
     const primary = ['advance','approve','resume','retry','run_guided','run_all'].includes(action);
@@ -1559,7 +1593,8 @@ function render({questionNode,agentTask,agentDriver,openProvider,chooseDefault} 
   }
   const historic = state.replay ? `<div class="historic-banner"><span>只读回放 · 事件 #${escape(state.replay.seq)} · 快照 v${escape(run.version)}</span><button class="button button-secondary button-small" data-exit-replay type="button">回到当前运行</button></div>` : '';
   const page = ({ quality: isWhitebox(run)?r=>qualityPage(r, state, escape):runOverview,
-                  team: isWhitebox(run)?r=>teamPage(r,state.teamPhase?.run===r.id?state.teamPhase.node:null,checkpoint(r,state.busy,escape)):runOverview, dag: studioPage, workflow: runOverview, discussion: runDiscussion, trace: runTrace,
+                  team: isWhitebox(run)?r=>teamPage(r,state.teamPhase?.run===r.id?state.teamPhase.node:null,checkpoint(r,state.busy,escape),
+                    {meter:monitor(r,state,escape),diagnosis,elapsed,records:!!proof&&r.delivery_status!=='invalid'}):runOverview, dag: studioPage, workflow: runOverview, discussion: runDiscussion, trace: runTrace,
                   report: runReport, delivery: runDelivery })[state.view];
   const key = `${run.id}:${state.view}:${state.replay?.seq || 'live'}`;
   const foldKey = el => el.dataset.fold || el.querySelector(':scope > summary')?.textContent;
@@ -1573,7 +1608,11 @@ function render({questionNode,agentTask,agentDriver,openProvider,chooseDefault} 
   const tlZoomBefore = tlBefore?.querySelector('.tl-canvas')?.style.getPropertyValue('--tl-zoom') || '';
   const focused = key === canvasKey && root.contains(document.activeElement) ? document.activeElement : null;
   const attribute = focused?.getAttributeNames().find(a => a.startsWith('data-'));
-  root.innerHTML = prefix + historic + (state.view==='dag'||(state.view==='team'&&isWhitebox(run)) ? '' : runtimeStrip(run)) + page(run);
+  const crew=state.view==='team'&&isWhitebox(run);
+  const proof=['team','quality','workflow','delivery'].includes(state.view)?verification(run,state,escape):'';
+  root.innerHTML=prefix+historic+(crew
+    ? versionBar(run,state,escape)+(run.delivery_status==='invalid'?proof+page(run):page(run)+(proof?'<section id="team-records" tabindex="-1">'+proof+'</section>':''))
+    : proof+(state.view==='dag'?'':runtimeStrip(run))+page(run));
   mountStudio(root,run,render);
   for (const el of root.querySelectorAll('details:not(.raw-record)')) if (saved.has(foldKey(el))) el.open = saved.get(foldKey(el));
   root.querySelectorAll(scrollers).forEach((el, index) => {
@@ -1700,13 +1739,15 @@ function showNewRun() {
   shell.begin();
 }
 
-const describedActions = new Set(['approve', 'return', 'resolve_objection', 'cancel', 'reject', 'request_changes', 'deliver', 'edit_requirement']);
+const describedActions = new Set(['set_budget','acknowledge_pending','approve', 'return', 'resolve_objection', 'cancel', 'reject', 'request_changes', 'deliver', 'edit_requirement']);
 const resolvable = item => item.status === 'open' && ['fact', 'tradeoff'].includes(item.type);
 
 function showAction(key, seedObjection, rowId, feedback = false) {
   const run = state.run;
   if (!run || state.replay || state.busy || !actionSet(run).has(key)) return;
-  if (!feedback && !describedActions.has(key)) { applyAction(key); return; }
+  const stalled=key==='retry' && run.pause?.reason==='stalled';
+  if(stalled && run.variant==='custom' && run.node==='WB09') feedback=true;
+  if (!feedback && !stalled && !describedActions.has(key)) { applyAction(key); return; }
   state.action = key;
   state.actionVersion = run.version;
   const title = document.querySelector('#action-title');
@@ -1753,6 +1794,26 @@ function showAction(key, seedObjection, rowId, feedback = false) {
     actionForm.elements.review_req.innerHTML = array(run.spec?.requirements).map(item =>
       `<option value="${escape(item.id)}">${escape(item.id)} · ${escape(item.title)}</option>`).join('');
   }
+  const budgetFields=document.querySelector('#budget-fields');
+  budgetFields.hidden=budgetFields.disabled=key!=='set_budget';
+  if (key==='set_budget') {
+    for (const name of ['tokens','usd','seconds']) actionForm.elements[name].value=run.budget.limits?.[name]??'';
+    note.value=String(run.budget.limit);
+    note.required=true;
+    note.maxLength=4;
+    document.querySelector('#action-note-hint').textContent='请输入 1–1000 的整数。同一项目的研发版本、各角色和重试共享上限。';
+  } else if (key==='acknowledge_pending') {
+    document.querySelector('#action-context').textContent='请先在服务商核对未结请求。确认后保留已用次数，手动重试可能再次计费。';
+  } else if (stalled && !feedback) {
+    note.required=true;
+    note.placeholder='记录这次修改了哪项配置或发现了什么新线索。';
+    if (run.review_hold?.items?.length) {
+      title.textContent='补充复核证据';
+      document.querySelector('#action-context').textContent=run.review_hold.items.map(r=>r.label+' · '+r.summary).join('　');
+      note.placeholder='填入对应条款、复现操作、可核验的结果或反证。';
+    }
+    document.querySelector('#action-note-hint').textContent=(run.review_hold?'每个阻塞席位可补证一次。':'')+'至少 4 个字，说明可能发送给项目模型，请勿填写密钥。';
+  }
   document.querySelector('#action-submit').textContent = actionLabel;
   formError(actionForm, '');
   actionDialog.showModal();
@@ -1765,8 +1826,14 @@ async function applyAction(key, form = null, candidate = null) {
   const note = String(data?.get('note') || '').trim();
   const objectionId = key === 'resolve_objection' ? data?.get('objection_id') : undefined;
   const payload = { action: key, expected_version: form ? state.actionVersion : run.version, command_id: window.crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` };
+  if(run.permission_expired && ['run_all','step','approve','auto_continue','retry'].includes(key)){
+    if(!confirm(fullWarning))return;
+    payload.confirm_full=true;
+  }
   if (data?.get('review_file') && !note) { formError(form, '请填写需要复验的问题。'); return; }
   if (note) payload.note = data?.get('review_file') ? `${data.get('review_req')} ${data.get('review_file')} ${note}` : note;
+  if(key==='set_budget')payload.limits=Object.fromEntries(['tokens','usd','seconds']
+    .filter(k=>data.get(k)).map(k=>[k,Number(data.get(k))]));
   if (backgroundActions.has(key)) payload.background = true;
   if (key === 'pause_after_step') payload.automation_version = run.automation_started_version;
   if (objectionId) payload.objection_id = objectionId;
@@ -1783,7 +1850,8 @@ async function applyAction(key, form = null, candidate = null) {
   const observer = window.setInterval(async () => {
     try {
       const snapshot = unwrap(await api(apiRun(run.id)));
-      if (observing && snapshot.version > state.run.version) { syncRun(snapshot); renderLive(); }
+      if (observing && state.run?.id===run.id && (snapshot.version > state.run.version ||
+          (snapshot.version===state.run.version && receiptChanged(state.run.budget,snapshot.budget)))) { syncRun(snapshot); renderLive(); }
     } catch { /* A transient observation error does not interrupt an action. */ }
   }, 1200);
   try {
@@ -1791,7 +1859,12 @@ async function applyAction(key, form = null, candidate = null) {
     if (form && actionDialog.open) actionDialog.close();
     if (backgroundActions.has(key)) toast('已提交执行，可继续查看其他页面。');
     else if (key === 'pause_after_step') toast('暂停请求已提交。');
-    else if (isWhitebox(state.run) && state.run.status==='completed') toast('自动检查已通过，交付包已生成。');
+    else if(key==='check_browser') {
+      state.report=null;
+      toast(state.run.browser_evidence.summary);
+    }
+    else if(key==='set_budget'||key==='acknowledge_pending') toast('已保存。继续执行需手动推进。');
+    else if (isWhitebox(state.run) && state.run.status==='completed') toast(state.run.delivery_status==='preview'?'已封存预览包，请继续浏览器验收。':'自动检查已通过，交付包已生成。');
     else if (isWhitebox(state.run) && state.run.status==='failed') {
       toast(state.run.error?.includes('模型输出达到长度上限')
         ? '模型回复被截断，可在「设置 → API 服务」调整项目输出上限后重试。'
@@ -1824,7 +1897,7 @@ async function applyAction(key, form = null, candidate = null) {
     if (!actionDialog.open) state.action = null;
     if (submit) { submit.disabled = key === 'edit_requirement' && !document.querySelector('#edit-conflict').hidden; submit.textContent = actions[key]; }
     render();
-    if (isWhitebox(state.run) && state.wbNode) loadWhiteboxNode(state.wbNode);
+    if (state.view==='workflow' && isWhitebox(state.run) && state.wbNode) loadWhiteboxNode(state.wbNode);
   }
 }
 
@@ -2093,14 +2166,24 @@ root.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   const run = state.replay?.run || state.run;
+  if(button.hasAttribute('data-team-records')){
+    const records=root.querySelector('#team-records');
+    records?.focus({preventScroll:true});
+    records?.scrollIntoView({block:'start'});
+    return;
+  }
   if (button.dataset.teamPhase) {
-    state.teamPhase={run:run.id,node:button.dataset.teamPhase};
+    state.teamPhase=button.dataset.teamPhase==='follow'?null:{run:run.id,node:button.dataset.teamPhase};
     if(state.view!=='team') switchView('team');
     else render();
     const currentStep=root.querySelector('.crew-steps [aria-current]');
     currentStep?.focus({preventScroll:true});
     currentStep?.scrollIntoView({block:'nearest',inline:'nearest'});
     if(!button.closest('.crew-steps'))root.querySelector('.crew-stage')?.scrollIntoView({block:'nearest'});
+    return;
+  }
+  if (button.hasAttribute('data-versions') && run?.lineage && !state.busy && !state.replay) {
+    showVersions(run,{api,e:escape,date,statusText,selectRun,begin:shell.begin,toast});
     return;
   }
   if (button.hasAttribute('data-fork') && !state.busy && !state.replay) {
@@ -2187,7 +2270,7 @@ root.addEventListener('click', event => {
   if (button.hasAttribute('data-refresh')) load();
   if (button.dataset.go) switchView(button.dataset.go);
   if (button.hasAttribute('data-feedback-retry')) { showAction('retry', null, null, true); return; }
-  if (button.dataset.action) showAction(button.dataset.action, button.dataset.objection);
+  if (button.dataset.action) {showAction(button.dataset.action, button.dataset.objection);return;}
   if (button.dataset.runtimeAction) showAction(button.dataset.runtimeAction);
   if (button.dataset.candidate) applyAction('select_candidate', null, button.dataset.candidate);
   if (button.hasAttribute('data-exit-replay')) { state.replay = null; render(); }

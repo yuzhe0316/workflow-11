@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <title>时序</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="frame">
+      <div class="brand">
+        <svg width="29" height="29" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="currentColor"/>
+          <path stroke="white" stroke-width="2.8" d="M7 23L14 9M13 23L20 9M19 23L25 11"/>
+        </svg>
+        <span id="brand">时序</span>
+      </div>
+      <span id="context"></span>
+      <div class="identity">
+        <label for="user">模拟身份</label>
+        <select id="user" disabled></select>
+      </div>
+    </div>
+  </header>
+  <main class="frame">
+    <p id="error" role="alert" hidden></p>
+    <section id="board" hidden>
+      <div class="intro">
+        <div>
+          <p id="eyebrow"></p>
+          <h1 id="title"></h1>
+        </div>
+        <button class="refresh" id="refresh" aria-label="刷新可用状态">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11A8 8 0 1 0 17.7 17.7M20 5v6h-6"/></svg>
+          刷新
+        </button>
+      </div>
+      <div class="workspace">
+        <section aria-label="可用清单">
+          <div id="calendar" hidden></div>
+          <div class="filters">
+            <div id="categories"></div>
+            <label class="find">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg>
+              <input id="search" type="search" aria-label="搜索清单" maxlength="50">
+            </label>
+          </div>
+          <div id="list"></div>
+          <p id="empty" hidden>没有匹配结果，请更换关键词或分类。</p>
+          <div class="legend" id="legend" hidden><span>可选</span><span>已占用</span><span>当前选择</span></div>
+        </section>
+        <aside>
+          <section class="detail" aria-label="当前选择">
+            <p class="label" id="selectionLabel">当前选择</p>
+            <div id="selection"></div>
+            <button class="primary" id="submit" disabled></button>
+          </section>
+          <p id="notice" role="status"></p>
+          <div class="records"><h2 id="recordsTitle"></h2><span id="active"></span></div>
+          <ul id="history"></ul>
+        </aside>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

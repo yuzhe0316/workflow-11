@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <title>闲置集市</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+</head>
+<body aria-busy="true">
+  <header>
+    <div class="frame bar">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="12" fill="currentColor"/>
+        <path d="M7 18Q7 10 15 10H24V6L33 13 24 20V16H15Q11 16 11 18Z" fill="white"/>
+        <path d="M33 22Q33 30 25 30H16V34L7 27 16 20V24H25Q29 24 29 22Z" fill="#ffbf53"/>
+      </svg>
+      <strong id="brand">闲置集市</strong>
+      <nav aria-label="交易导航">
+        <button id="market-tab" aria-pressed="true">逛集市</button>
+        <button id="orders-tab" aria-pressed="false">我的订单<span id="count" hidden></span></button>
+      </nav>
+      <label class="identity">
+        <span>切换身份</span>
+        <select id="user" disabled>
+          <option value="alice">Alice</option>
+          <option value="bob">Bob</option>
+          <option value="chen">Chen</option>
+        </select>
+      </label>
+      <button class="primary" id="publish" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>发布闲置
+      </button>
+    </div>
+  </header>
+  <main class="frame">
+    <div class="heading">
+      <div>
+        <h1 id="title">闲置集市</h1>
+        <p id="summary"></p>
+      </div>
+      <button id="refresh" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg>刷新
+      </button>
+    </div>
+    <div id="alerts"><p id="error" role="alert" hidden></p></div>
+    <p id="notice" role="status">正在读取集市…</p>
+    <div id="content" hidden>
+      <section id="market" aria-label="商品列表">
+        <div class="filters">
+          <label class="search">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input id="search" type="search" aria-label="搜索商品名称" placeholder="搜索商品名称" autocomplete="off">
+          </label>
+          <select id="category-filter" aria-label="商品分类"></select>
+          <select id="status-filter" aria-label="交易状态">
+            <option value="">全部状态</option>
+            <option value="available">在售</option>
+            <option value="reserved">交易中</option>
+            <option value="sold">已售出</option>
+            <option value="mine">我发布的</option>
+          </select>
+          <button id="clear" hidden>清除筛选</button>
+          <span id="matched" role="status"></span>
+          <select id="sort" aria-label="商品排序">
+            <option value="">默认排序</option>
+            <option value="asc">价格从低到高</option>
+            <option value="desc">价格从高到低</option>
+          </select>
+        </div>
+        <div id="listings"></div>
+      </section>
+      <section id="orders" aria-label="我的订单" hidden></section>
+      <div id="empty" hidden>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5v10l-9 5-9-5Zm0 0 9 5 9-5m-9 5v10M8 5l9 5"/></svg>
+        <h2 id="empty-title"></h2>
+        <button id="empty-action"></button>
+      </div>
+      <footer>图片为分类示意，交易前请核对实物。<span id="audit"></span></footer>
+    </div>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="publish-form" novalidate>
+      <h2 id="editor-title">发布闲置</h2>
+      <p id="publisher"></p>
+      <div id="form-alerts"></div>
+      <fieldset id="fields">
+        <label>商品名称<input id="name" autocomplete="off" maxlength="40" placeholder="例如，九成新降噪耳机" required autofocus></label>
+        <div class="pair">
+          <label>所属分类<select id="category" required></select></label>
+          <label>价格（元）<input id="price" inputmode="decimal" autocomplete="off" placeholder="0.00" maxlength="10" required></label>
+        </div>
+        <label>商品描述<textarea id="description" maxlength="140" rows="4" placeholder="说明新旧程度、配件和瑕疵，最多 140 字" required></textarea></label>
+      </fieldset>
+      <div class="actions">
+        <button type="button" data-close>取消</button>
+        <button class="primary" id="submit-publish">确认发布</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirmation" aria-labelledby="question" aria-describedby="consequence">
+    <h2 id="question"></h2>
+    <div id="preview"></div>
+    <p id="consequence"></p>
+    <div class="actions">
+      <button data-close autofocus>返回</button>
+      <button class="primary" id="confirm-buy">确认购买</button>
+      <button class="primary" id="confirm-action"></button>
+    </div>
+  </dialog>
+
+  <!-- 商品插图只使用本页图形，用户提供的文字不进入 SVG。 -->
+  <svg class="library" aria-hidden="true" width="0" height="0">
+    <defs>
+      <linearGradient id="metal" x2=".85" y2="1">
+        <stop stop-color="#fffffa"/><stop offset=".4" stop-color="#d5d9db"/><stop offset="1" stop-color="#8993a2"/>
+      </linearGradient>
+      <linearGradient id="ink" x2=".3" y2="1">
+        <stop stop-color="#55596a"/><stop offset="1" stop-color="#171925"/>
+      </linearGradient>
+      <linearGradient id="orange" x2=".65" y2="1">
+        <stop stop-color="#ffce73"/><stop offset=".5" stop-color="#ff9844"/><stop offset="1" stop-color="#d3542f"/>
+      </linearGradient>
+      <radialGradient id="glass" cx=".3" cy=".2" r=".8">
+        <stop stop-color="#6597d9"/><stop offset=".6" stop-color="#312d59"/><stop offset="1" stop-color="#131122"/>
+      </radialGradient>
+      <ellipse id="shadow" cx="120" cy="145" rx="69" ry="7" fill="#202437" opacity=".09"/>
+    </defs>
+    <symbol id="camera" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <g transform="rotate(-9 120 85)">
+        <path d="M56 45v-9h25v9m15 0 8-15h37l9 15m10 0v-8h23v8" fill="url(#ink)"/>
+        <rect x="43" y="43" width="154" height="87" rx="10" fill="url(#metal)"/>
+        <path d="M43 64h154v58H43z" fill="url(#ink)"/>
+        <rect x="45" y="57" width="31" height="67" rx="6" fill="#1b1b27"/>
+        <rect x="163" y="49" width="24" height="9" rx="2" fill="#292733"/>
+        <circle cx="85" cy="55" r="4" fill="#e6653b"/>
+        <circle cx="128" cy="89" r="44" fill="#161723"/>
+        <circle cx="125" cy="85" r="41" fill="url(#ink)" stroke="url(#metal)" stroke-width="4"/>
+        <circle cx="125" cy="85" r="31" fill="#12121c" stroke="#868495" stroke-dasharray="1 4" stroke-width="3"/>
+        <circle cx="125" cy="85" r="23" fill="url(#glass)"/>
+        <circle cx="125" cy="85" r="12" fill="#15152a"/>
+        <circle cx="116" cy="75" r="6" fill="#fff" opacity=".7"/>
+      </g>
+    </symbol>
+    <symbol id="audio" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <g transform="rotate(-15 120 85)">
+        <path d="M63 103C39-8 201-8 177 103" fill="none" stroke="#222538" stroke-width="15"/>
+        <path d="M61 85C61 4 179 4 179 85" fill="none" stroke="url(#metal)" stroke-width="5"/>
+        <path d="M65 57C85 7 155 7 175 57" fill="none" stroke="url(#ink)" stroke-width="13" stroke-linecap="round"/>
+        <g id="earpiece" transform="rotate(-19 75 109)">
+          <rect x="49" y="84" width="33" height="50" rx="16" fill="url(#metal)"/>
+          <rect x="59" y="78" width="22" height="62" rx="11" fill="url(#ink)"/>
+          <rect x="69" y="78" width="19" height="62" rx="9" fill="#272836"/>
+          <path d="M65 91v15" stroke="#ffc15e" stroke-width="3" stroke-linecap="round"/>
+        </g>
+        <use href="#earpiece" transform="translate(240 0) scale(-1 1)"/>
+      </g>
+    </symbol>
+    <symbol id="books" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <g id="volume">
+        <path d="m39 103 69-29 94 20-68 31Z" fill="currentColor"/>
+        <path d="m39 103 95 22v20l-95-22Q31 112 39 103" fill="currentColor"/>
+        <path d="m39 103 95 22v20l-95-22Q31 112 39 103" opacity=".17"/>
+        <path d="m134 125 68-31v20l-68 31Z" fill="#fff8e6" stroke="currentColor" stroke-width="3"/>
+        <path d="m141 130 54-25m-54 30 46-21" stroke="#dbd1c7"/>
+        <path d="m53 111 41 10m-41-5 18 4" stroke="#fff7e4" stroke-width="2"/>
+      </g>
+      <use href="#volume" y="-23" x="6" color="#eb714a"/>
+      <use href="#volume" y="-46" x="-3" color="#465aac"/>
+      <path d="m62 56 42-18 48 10-42 18z" fill="#fcf6df"/>
+      <path d="m77 55 27-12m-16 14 20-9m15 22 37-17" stroke="#fbb750" stroke-width="3"/>
+      <path d="m161 74 7 24 6-8 8 2-10-23" fill="#ffa447"/>
+    </symbol>
+    <symbol id="sport" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <g transform="rotate(-25 120 85)">
+        <circle cx="120" cy="85" r="62" fill="url(#orange)"/>
+        <path d="M58 85h124M120 23v124M78 40q53 45 0 90m84 0q-53-45 0-90" fill="none" stroke="#5d3026" stroke-width="4"/>
+        <path d="M72 55q11-19 34-24" stroke="#ffe6ac" stroke-width="4" fill="none" stroke-linecap="round"/>
+      </g>
+    </symbol>
+    <symbol id="lamp" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <path d="m85 135-22-59 69-38" fill="none" stroke="#292b3a" stroke-width="9"/>
+      <path d="M46 144q0-15 17-15h49q16 0 16 15" fill="url(#ink)"/>
+      <circle cx="63" cy="76" r="10" fill="#23232e"/><circle cx="63" cy="76" r="5" fill="url(#metal)"/>
+      <g transform="rotate(-28 151 55)">
+        <rect x="136" y="18" width="28" height="29" rx="9" fill="#c9622b"/>
+        <path d="M105 76q7-43 45-43t45 43" fill="url(#orange)"/>
+        <ellipse cx="150" cy="76" rx="45" ry="7" fill="#c55f27"/>
+        <path d="M137 75a13 13 0 0 0 26 0" fill="#fffbcd"/>
+        <path d="M119 63q6-14 18-17" stroke="#ffde91" stroke-width="4" fill="none" stroke-linecap="round"/>
+      </g>
+    </symbol>
+    <symbol id="digital" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <g transform="rotate(-6 120 85)">
+        <rect x="50" y="29" width="140" height="92" rx="7" fill="url(#ink)"/>
+        <rect x="56" y="35" width="128" height="80" rx="3" fill="#9fc7ff"/>
+        <circle cx="144" cy="64" r="17" fill="#ffe393"/>
+        <path d="M56 95Q110 36 184 90v25H56z" fill="#6681d7"/>
+        <path d="M56 106q36 1 67-18t61-15v42H56z" fill="#303a86"/>
+        <path d="M50 121h140l23 15H27z" fill="url(#metal)"/>
+        <path d="M27 136h186l-6 5H33z" fill="#757987"/>
+        <path d="M98 129h44l5 4H93z" fill="#f9fafb"/>
+      </g>
+    </symbol>
+    <symbol id="keys" viewBox="0 0 240 170">
+      <use href="#shadow" transform="translate(0 -12)"/>
+      <g transform="rotate(-13 120 85)">
+        <rect x="27" y="48" width="186" height="84" rx="9" fill="#262837"/>
+        <rect x="27" y="42" width="186" height="84" rx="9" fill="url(#ink)"/>
+        <g id="keyrow" fill="#e7e7e4">
+          <rect x="35" y="50" width="14" height="14" rx="3"/>
+          <rect x="52" y="50" width="14" height="14" rx="3"/>
+          <rect x="69" y="50" width="14" height="14" rx="3"/>
+          <rect x="86" y="50" width="14" height="14" rx="3"/>
+          <rect x="103" y="50" width="14" height="14" rx="3"/>
+          <rect x="120" y="50" width="14" height="14" rx="3"/>
+          <rect x="137" y="50" width="14" height="14" rx="3"/>
+          <rect x="154" y="50" width="14" height="14" rx="3"/>
+          <rect x="171" y="50" width="14" height="14" rx="3"/>
+          <rect x="188" y="50" width="17" height="14" rx="3"/>
+        </g>
+        <use href="#keyrow" y="18"/>
+        <use href="#keyrow" y="36"/>
+        <use href="#keyrow" y="54"/>
+        <rect x="35" y="50" width="14" height="14" rx="3" fill="#f98543"/>
+        <rect x="69" y="104" width="99" height="14" rx="3" fill="#a4affc"/>
+        <rect x="171" y="86" width="34" height="14" rx="3" fill="#a4affc"/>
+      </g>
+    </symbol>
+    <symbol id="bike" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <g fill="none" stroke="url(#ink)" stroke-width="7">
+        <circle cx="63" cy="108" r="36"/><circle cx="177" cy="108" r="36"/>
+        <path d="m95 64-9-20m-12 1h25m58 15-7-23h21" stroke-linecap="round"/>
+      </g>
+      <path d="m63 108 32-46 21 46H63m53 0 40-48-61 2m82 46-21-48" fill="none" stroke="#df693a" stroke-width="6" stroke-linejoin="round"/>
+      <circle cx="116" cy="108" r="11" fill="#344053"/>
+      <path d="m116 108 7 13h10" fill="none" stroke="#647083" stroke-width="4"/>
+    </symbol>
+    <symbol id="coffee" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <path d="M152 57q54-8 28 49" fill="none" stroke="#25242c" stroke-width="12" stroke-linecap="round"/>
+      <path d="M114 34v-8h13v8l33 13H71z" fill="url(#metal)"/>
+      <path d="m71 47 89 0-10 44 11 52H78l12-52-7-32z" fill="url(#metal)"/>
+      <path d="M92 47h20l2 44-3 52H88l8-52zm46 0h17l-9 44 8 52h-17l-3-52z" fill="#474957" opacity=".45"/>
+      <path d="M90 91h60M113 25h15" stroke="#282633" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="120" cy="110" r="5" fill="#b98336"/>
+    </symbol>
+    <symbol id="bag" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <path d="M89 64C89 3 145 3 145 64" fill="none" stroke="#998266" stroke-width="7"/>
+      <path d="M60 55h120l-8 88H69Z" fill="#c1a47f"/>
+      <path d="M60 55h109l-6 88H69Z" fill="#fff4d9"/>
+      <path d="M86 66C86 8 142 8 142 66" fill="none" stroke="#d9be90" stroke-width="8"/>
+      <circle cx="115" cy="103" r="24" fill="#f48e49"/>
+      <path d="m91 110 19-18 10 10 7-7 14 15Z" fill="#314876"/>
+      <path d="M69 135h94" stroke="#debe91" stroke-dasharray="2 3"/>
+    </symbol>
+    <symbol id="parcel" viewBox="0 0 240 170">
+      <use href="#shadow"/>
+      <path d="m50 49 63-27 76 25-66 29Z" fill="#ffd893"/>
+      <path d="m50 49 73 27v71l-73-28Z" fill="#efa758"/>
+      <path d="m123 76 66-29v70l-66 30Z" fill="#c77638"/>
+      <path d="m76 38 18-8 74 26v30l-18 8V64Z" fill="#f9f3de"/>
+      <path d="m63 75 39 15v21l-39-14Z" fill="#fff7e7"/>
+      <path d="m69 83 24 9m-24-3 14 5" stroke="#573a33" stroke-width="2"/>
+    </symbol>
+  </svg>
+</body>
+</html>

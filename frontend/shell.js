@@ -114,7 +114,7 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
   function projectRows(archived){
     const items=state.runs.filter(r=>pref.archived.includes(r.id)===archived);
     return items.map(r=>`<div class="pref-row pref-project">
-      <span><strong>${e(r.title||r.id)}</strong><small>${e(statusText(r.status))} · ${e(date(r.updated_at||r.created_at))}</small></span>
+      <span><strong>${e(r.title||r.id)}${r.lineage?' · V'+r.lineage.number:''}</strong><small>${e(statusText(r.status))} · ${e(date(r.updated_at||r.created_at))}</small></span>
       <div>${!archived?`<button data-pin="${e(r.id)}">${pref.pinned.includes(r.id)?'取消置顶':'置顶'}</button>`:''}
       <button data-archive="${e(r.id)}">${archived?'恢复':'归档'}</button></div></div>`).join('')||'<p class="pref-empty">'+(archived?'归档后，项目会从左侧列表隐藏，文件和记录仍会保留。':'暂无项目。')+'</p>';
   }
@@ -151,14 +151,20 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
       byId('pref-back').innerHTML=icon('back')+(state.run?'返回项目':'返回首页');
       byId('pref-back').onclick=goBack;
     }
-    const rows=state.runs.filter(r=>!pref.archived.includes(r.id));
+    const projects=new Map();
+    for(const r of state.runs){
+      if(pref.archived.includes(r.id))continue;
+      const key=r.lineage?.project||r.id, previous=projects.get(key);
+      if(!previous||r.lineage?.head===r.id)projects.set(key,r);
+    }
+    const rows=[...projects.values()];
     rows.sort((a,b)=>Number(pref.pinned.includes(b.id))-Number(pref.pinned.includes(a.id))||
       (pref.sort==='name'?String(a.title||a.id).localeCompare(b.title||b.id,'zh-CN'):0));
     composer.renderThreads();
     const list=byId('desk-recent');
     const html=rows.map(r=>`<button type="button" data-recent="${e(r.id)}" ${state.busy?'disabled':''}
-      ${r.id===state.run?.id?'aria-current="true"':''} title="${e(r.title||r.id)} · ${e(statusText(r.status))}">
-      ${icon(pref.pinned.includes(r.id)?'pin':'folder')}<span>${e(r.title||r.id)}</span>
+      ${r.id===state.run?.id||r.lineage&&r.lineage.project===state.run?.lineage?.project?'aria-current="true"':''} title="${e(r.title||r.id)} · ${e(statusText(r.status))}">
+      ${icon(pref.pinned.includes(r.id)?'pin':'folder')}<span>${e(r.title||r.id)}</span>${r.lineage?.number>1?`<small>V${r.lineage.number}</small>`:''}
       ${['running','waiting_human','failed'].includes(r.status)?`<i class="${r.status}"></i>`:''}</button>`).join('')||
       `<small>${state.loaded?'还没有项目':'正在读取…'}</small>`;
     if(list.dataset.rows!==html){list.innerHTML=html;list.dataset.rows=html;}

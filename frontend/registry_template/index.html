@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <title>数据台账</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="frame bar">
+      <svg class="mark" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+        <rect width="30" height="30" rx="8" fill="currentColor"/>
+        <path fill="white" d="M7 7h5v16H7zm8 0h8v4h-8zm0 6h8v4h-8zm0 6h8v4h-8z"/>
+      </svg>
+      <strong id="brand">数据台账</strong>
+      <span class="breadcrumb">记录管理</span>
+      <label for="role">模拟身份</label>
+      <select id="role" disabled>
+        <option value="admin">管理员</option>
+        <option value="viewer">只读访客</option>
+      </select>
+    </div>
+  </header>
+  <main class="frame">
+    <div class="heading">
+      <div>
+        <h1 id="title">数据台账</h1>
+        <p id="notice" role="status">正在读取数据…</p>
+      </div>
+      <button id="refresh" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg>
+        刷新
+      </button>
+      <button id="add" class="primary" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+        <span id="add-label">新增记录</span>
+      </button>
+    </div>
+    <div id="alerts"><p id="error" role="alert" hidden></p></div>
+    <div id="dashboard" hidden>
+      <aside aria-label="全量统计">
+        <h2 id="sum-label">合计</h2>
+        <p class="metric"><strong id="sum"></strong><span id="unit"></span></p>
+        <p class="subtle" id="counts"></p>
+        <div class="breakdown"><h2>分类分布</h2><span id="chart-unit"></span></div>
+        <div id="groups" aria-label="按分类筛选记录"></div>
+        <p class="hint">选择分类查看明细，再次选择可取消筛选。图表始终显示全部记录。</p>
+      </aside>
+      <section aria-labelledby="list-title">
+        <div class="toolbar">
+          <h2 id="list-title">明细</h2>
+          <label class="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg>
+            <input id="search" type="search" maxlength="50" aria-label="搜索名称" autocomplete="off">
+          </label>
+          <select id="filter-status" aria-label="按状态筛选"></select>
+        </div>
+        <div class="result">
+          <span id="matched" role="status"></span>
+          <button class="link" id="clear" hidden>清除筛选</button>
+        </div>
+        <table aria-labelledby="list-title">
+          <thead>
+            <tr>
+              <th scope="col" id="name-heading">名称</th>
+              <th scope="col">分类</th>
+              <th scope="col">状态</th>
+              <th scope="col" id="value-heading" class="numeric">数量</th>
+              <th scope="col" id="action-heading">操作</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p id="empty" hidden></p>
+      </section>
+    </div>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title" aria-describedby="intro">
+    <form id="entry" novalidate>
+      <h2 id="editor-title">新增记录</h2>
+      <p id="intro" class="subtle"></p>
+      <div id="fields">
+        <label><span id="name-label">名称</span><input id="name" required autocomplete="off"></label>
+        <label>分类<select id="category" required></select></label>
+        <label>状态<select id="status" required></select></label>
+        <label><span id="value-label">数量</span>
+          <input id="value" type="number" min="0" max="1000000" step="1" required aria-describedby="limits">
+          <small id="limits">请输入 0 至 1,000,000 之间的整数</small>
+        </label>
+      </div>
+      <div id="form-alerts"></div>
+      <button type="button" id="reload-entry" class="link" hidden>载入最新记录并放弃此次修改</button>
+      <div class="buttons">
+        <button type="button" id="cancel">取消</button>
+        <button type="submit" id="save" class="primary">保存</button>
+        <button type="button" id="confirm-delete" class="danger" hidden>确认删除</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

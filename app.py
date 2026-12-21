@@ -68,6 +68,8 @@ class WorkbenchServer(ThreadingHTTPServer):
         # 白盒流水线复用同一个 RunStore，但由独立引擎管理 10 节点状态。
         self._whitebox = None
         self._whitebox_lock = Lock()
+        from workflow.showcase import Showcase
+        self.showcase = Showcase()
         # 内核演示与作业三运行共享数据库文件，但使用独立的 kernel_* 表。
         self._kernel = None
         self._kernel_lock = Lock()
@@ -96,7 +98,9 @@ class WorkbenchServer(ThreadingHTTPServer):
             if self._whitebox is None:
                 from workflow.whitebox import WhiteboxEngine
 
-                self._whitebox = WhiteboxEngine(self.engine.store, provider=lambda: self.engine.provider)
+                instance = WhiteboxEngine(self.engine.store, provider=lambda: self.engine.provider)
+                instance.recover_interrupted()
+                self._whitebox = instance
             return self._whitebox
 
     def submit_automation(self, run_id, action, version, command_id):
@@ -141,6 +145,7 @@ class WorkbenchServer(ThreadingHTTPServer):
             except WorkflowError:
                 pass  # 已经在停止点上了。
         self._workers.shutdown(wait=True)
+        self.showcase.close()
         super().server_close()
 
 
@@ -218,6 +223,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def _route(self, method, path, query):
         engine = self.server.engine
+        if path.startswith('/api/showcase/'):
+            case = self.server.showcase
+            route = path.removeprefix('/api/showcase/')
+            if method == 'GET' and route == 'story':
+                case.load()
+                return 200, case.data
+            if method == 'GET' and route == 'download':
+                return 200, FileDownload(case.download(), 'application/zip', 'Heliu-Market-Demo.zip')
+            return case.request(method, route, self.headers.get('X-User'), self._read_body() if method == 'POST' else {})
         if path == "/api/kernel" or path.startswith("/api/kernel/"):
             return self._kernel_route(method, path, query)
         workspace = self.server.workspace
@@ -246,7 +260,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "只支持读取和提交配置。")
             payload = self._read_body() if method == "POST" else None
             try:
-                return 200, workspace.settings(path.rsplit("/", 1)[1], payload)
+                result = workspace.settings(path.rsplit("/", 1)[1], payload)
+                if path.endswith("/models") and isinstance(result.get("codex"), dict):
+                    result["codex"]["desktop"] = bool(getattr(self.server, "desktop_token", None))
+                return 200, result
             except ValueError as exc:
                 raise ApiError(400, "settings_error", str(exc)) from None
         if path == "/api/settings/key":
@@ -296,7 +313,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 if method == "DELETE":
                     return 200, discard_chat(engine.store, query.get("chat_id", [""])[0])
                 if method == "POST":
-                    return 200, converse(self.server.whitebox, self._read_body())
+                    return 200, converse(self.server.whitebox, self._read_body(),
+                                         desktop=bool(getattr(self.server, "desktop_token", None)))
                 raise ApiError(405, "method_not_allowed", "不支持该对话操作。")
             except (ValueError, ProviderError) as exc:
                 raise ApiError(400, "conversation_error", str(exc)) from None
@@ -323,6 +341,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     title=title, idea=idea, input_mode=input_mode,
                     review_policy=review_policy, source_id=self._text(data, "source_id", 60),
                     variant=self._text(data, "variant", 12) or "web",
+                    request_limit=data.get("request_limit", 50),
                     revision=self._text(data, "revision", 1000),
                     service_id=self._text(data, "service_id", 80), model=self._text(data, "model", 120))
             if flow not in ("legacy", "classic", "six-stage"):
@@ -476,6 +495,16 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
         if len(parts) == 4:
             action = parts[3]
+            if action == "versions":
+                from workflow.whitebox import versions
+                try:
+                    if method == "GET":
+                        return 200, versions.history(engine.store, run_id, query.get("base", [None])[0],
+                                                      query.get("target", [None])[0])
+                    if method == "POST":
+                        return 200, versions.restore(engine, run_id, self._read_body())
+                except ValueError as exc:
+                    raise ApiError(409, "version_conflict", str(exc)) from None
             if method == "GET" and action == "events":
                 after = self._query_int(query, "after", minimum=0, default=0)
                 snapshot = engine.get_run(run_id)
@@ -504,6 +533,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     "format": "markdown",
                     "run_id": run_id,
                 }
+            if method == "GET" and action == "preview":
+                content, filename = engine.preview_bytes(run_id)
+                return 200, FileDownload(content, "application/zip", filename)
             if method == "GET" and action == "package":
                 content, filename = engine.package_bytes(run_id)
                 return 200, FileDownload(content, "application/zip", filename)
@@ -527,6 +559,18 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     "version": snapshot.get("version"),
                     "status": snapshot.get("status"),
                     "template": "whitebox-10",
+                    "variant": snapshot.get("variant"),
+                    "delivery_status": snapshot.get("delivery_status"),
+                    "lineage": snapshot.get("lineage"),
+                    "change_report": snapshot.get("change_report"),
+                    "replan": snapshot.get("replan"),
+                    "impact": snapshot.get("impact"),
+                    "experience": snapshot.get("experience"),
+                    "contracts": snapshot.get("contracts"),
+                    "browser_evidence": snapshot.get("browser_evidence"),
+                    "budget": snapshot.get("budget"),
+                    "resolution": snapshot.get("resolution"),
+                    "convergence": snapshot.get("convergence"),
                     "blocks": (snapshot.get("orchestration") or {}).get("blocks") or [],
                     "checks": {
                         "total": len(checks),
@@ -559,6 +603,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 return 200, engine.command(
                     run_id,
                     action=action_name,
+                    limits=data.get("limits"),
+                    confirm_full=bool(getattr(self.server, "desktop_token", None)) and data.get("confirm_full") is True,
                     expected_version=version,
                     note=self._text(data, "note", 3000),
                     command_id=self._text(data, "command_id", 128) or None,
@@ -746,6 +792,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         return result
 
     def _static(self, path):
+        if path in ('/market/index.html', '/market/app.js', '/market/style.css'):
+            case = self.server.showcase
+            case.load()
+            name = path.split('/')[-1]
+            data = case.files['frontend/' + name]
+            if name == 'app.js':
+                data = data.replace("'/api/", "'/api/showcase/")
+            mime = {'index.html':'text/html','app.js':'text/javascript','style.css':'text/css'}[name]
+            return self._send(200, data.encode(), mime+'; charset=utf-8', market_page=name=='index.html')
         files = {
             "/": ("index.html", "text/html; charset=utf-8"),
             "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -764,17 +819,22 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             "/provider-icons.svg": ("provider-icons.svg", "image/svg+xml"),
             "/provider-presets.js": ("provider-presets.js", "text/javascript; charset=utf-8"),
             "/quality.js": ("quality.js", "text/javascript; charset=utf-8"),
+            "/verification.js": ("verification.js", "text/javascript; charset=utf-8"),
+            "/versions.js": ("versions.js", "text/javascript; charset=utf-8"),
+            "/monitor.js": ("monitor.js", "text/javascript; charset=utf-8"),
+            "/diagnosis.js": ("diagnosis.js", "text/javascript; charset=utf-8"),
+            "/showcase.js": ("showcase.js", "text/javascript; charset=utf-8"),
+            "/showcase.css": ("showcase.css", "text/css; charset=utf-8"),
+            "/exchange-preview.png": ("exchange-preview.png", "image/png"),
             "/quality.css": ("quality.css", "text/css; charset=utf-8"),
             "/composer.js": ("composer.js", "text/javascript; charset=utf-8"),
             "/shell.js": ("shell.js", "text/javascript; charset=utf-8"),
             "/shell.css": ("shell.css", "text/css; charset=utf-8"),
             "/workspace.js": ("workspace.js", "text/javascript; charset=utf-8"),
             "/workspace.css": ("workspace.css", "text/css; charset=utf-8"),
-            "/mark.svg": ("mark.svg", "image/svg+xml"),
+            "/heliu.png": ("heliu.png", "image/png"),
+            "/favicon.ico": ("heliu.png", "image/png"),
         }
-        if path == "/favicon.ico":
-            self._send(204, b"", "image/x-icon")
-            return
         if path not in files:
             raise ApiError(404, "not_found", "找不到该页面。")
         name, content_type = files[path]
@@ -799,14 +859,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         content = json.dumps(response, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self._send(status, content, "application/json; charset=utf-8")
 
-    def _send(self, status, content, content_type, extra_headers=None):
+    def _send(self, status, content, content_type, extra_headers=None, *, market_page=False):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        ancestors = "'self'" if market_page else "'none'"
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors " + ancestors)
         for name, value in (extra_headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
