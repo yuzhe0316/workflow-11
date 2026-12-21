@@ -1,7 +1,6 @@
 import {modelChoices, modelLabel, presetFor} from './provider-presets.js';
 
 import {effortLabel} from './insights.js';
-import {openShowcase} from './showcase.js';
 
 export const fullWarning = '完全访问允许 Codex 在本机执行命令、联网和改写项目外文件，可能影响其他项目和个人数据。仅在信任本次需求和工程内容时继续。本次授权只用于当前项目的开发阶段，应用重启后失效。确认开启？';
 
@@ -25,7 +24,7 @@ function routes(models) {
 }
 
 export function createComposer({state,root,icon,e,pref,launch,switchView,getModels,renderMarkdown,selectRun,api,toast,renderSide}) {
-  const empty=()=>({draft:'',rows:[],choice:null,source:null,error:'',effort:'high',access:'project',limit:50});
+  const empty=()=>({draft:'',rows:[],choice:null,source:null,error:'',effort:'high',access:'project'});
   const connected=()=>routes(getModels()).length>0 || !!getModels()?.custom_ready;
   let chat=empty(), sending=false, restoring=0, recent=[];
   async function load(){
@@ -44,7 +43,6 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
     }
     if(run){
       next.source={id:run.id,title:run.title,number:run.lineage?.number,budget:run.lineage?run.budget:null};
-      if(next.source.budget)next.limit=run.budget.limit;
       if(run.reasoning)next.effort=run.reasoning;
       if(!next.choice&&run.service_id)next.choice={service_id:run.service_id,model:run.model};
     }
@@ -110,7 +108,6 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
           <label class="run-setting" data-access hidden><select id="run-access" aria-label="Codex 工具权限" ${disabled}>
             <option value="structured">仅回复</option><option value="project" selected>项目读写</option>
             ${models?.codex?.desktop?'<option value="full">完全访问</option>':''}</select></label>
-          <label class="run-setting" title="同一项目各版本共享研发请求预算，不含对话。一次 CLI 回合可能消耗多次模型额度。可在项目中调整上限。">${source?.budget?'共享上限':'上限'} <input type="number" aria-label="本轮研发请求上限" id="run-limit" min="1" max="1000" required value="${chat.limit}" ${source?.budget?'readonly':disabled}></label>
           <button type="submit" class="compose-next" aria-label="发送" title="发送" disabled>${icon('up')}</button>
         </div>
       </form>
@@ -129,10 +126,7 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
         ${!home?`<div class="chat-log" role="log">${chat.rows.map(message).join('')}
           ${sending?message({role:'user',text:chat.draft})+'<p role="status">合流正在回复…</p>':''}</div>`:''}
         <div class="chat-controls">${composer}</div>
-        ${home&&!source?`<button type="button" class="case-entry" data-showcase>
-          <span aria-hidden="true">▶</span><b>二手交易平台</b> 实跑回放与交互演示 <i aria-hidden="true">↗</i></button>`:''}
       </div></section>`;
-    root.querySelector('[data-showcase]')?.addEventListener('click',()=>openShowcase(e));
     const form=root.querySelector('#home-compose'), input=form.querySelector('textarea');
     const select=form.querySelector('#chat-model'),send=form.querySelector('.compose-next');
     const back=root.querySelector('[data-chat-return]');
@@ -140,11 +134,10 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
     if(select&&!active&&!chosen)select.value='';
     if(select && chosen && !flat.some(s=>s.service_id===chosen.service_id&&s.model===chosen.model))select.value='';
     const current=()=>select?.value?flat[Number(select.value)]:null;
-    const effort=form.querySelector('#run-effort'), access=form.querySelector('#run-access'), limit=form.querySelector('#run-limit');
+    const effort=form.querySelector('#run-effort'), access=form.querySelector('#run-access');
     access.value=chat.access;
     access.onchange=()=>{chat.access=access.value;refresh();};
     effort.onchange=()=>{chat.effort=effort.value;refresh();};
-    limit.oninput=()=>{if(limit.validity.valid)chat.limit=limit.valueAsNumber;};
     function refresh(){
       const picked=current(), codex=picked?.service_id==='@codex';
       const levels=codex?models.codex.efforts[picked.model]||[]:[];
@@ -200,7 +193,7 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
           route.confirm_full=true;
         }
       }
-      route.request_limit=limit.valueAsNumber;
+      if(source?.budget)route.request_limit=source.budget.limit;
       chat.error='';sending=true;
       const payload={message,...route,chat_id:chat.id||'',offset:chat.rows.length,source_id:source?.id||''};
       render();

@@ -34,6 +34,9 @@ export function diagnosis(run, active) {
   if (pause === 'review_dispute') {
     return {title:'补证后仍有争议', guidance:'本版已停止复核。核对阻塞条款和实测结果，从此版继续调整方案并重新验收。'};
   }
+  if (pause === 'retry_limit') {
+    return {title:'补证未解决问题，已停止重试', guidance:'当前版本保留了每次操作和失败原因。核对分工或调整方案后，点「从此版继续」建立新版本。'};
+  }
   if (category === '变更范围') {
     return {title:'需要调整变更范围', guidance:'从原版本发起新迭代，说明要修改的文件和需要重新验收的行为。'};
   }

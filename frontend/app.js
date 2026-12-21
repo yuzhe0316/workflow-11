@@ -30,6 +30,7 @@ import {qualityPage, checkpoint} from './quality.js';
 import {verification} from './verification.js';
 import {monitor, elapsed, receiptChanged} from './monitor.js';
 import {diagnosis} from './diagnosis.js';
+import {nodeResult,openMarket,exportHandoffs,canExportHandoffs} from './showcase.js';
 import {fullWarning} from './composer.js';
 
 const views = {
@@ -1594,7 +1595,7 @@ function render({questionNode,agentTask,agentDriver,openProvider,chooseDefault} 
   const historic = state.replay ? `<div class="historic-banner"><span>只读回放 · 事件 #${escape(state.replay.seq)} · 快照 v${escape(run.version)}</span><button class="button button-secondary button-small" data-exit-replay type="button">回到当前运行</button></div>` : '';
   const page = ({ quality: isWhitebox(run)?r=>qualityPage(r, state, escape):runOverview,
                   team: isWhitebox(run)?r=>teamPage(r,state.teamPhase?.run===r.id?state.teamPhase.node:null,checkpoint(r,state.busy,escape),
-                    {meter:monitor(r,state,escape),diagnosis,elapsed,records:!!proof&&r.delivery_status!=='invalid'}):runOverview, dag: studioPage, workflow: runOverview, discussion: runDiscussion, trace: runTrace,
+                    {meter:monitor(r,state,escape),diagnosis,elapsed,nodeResult,canExportHandoffs,records:!!proof&&r.delivery_status!=='invalid'}):runOverview, dag: studioPage, workflow: runOverview, discussion: runDiscussion, trace: runTrace,
                   report: runReport, delivery: runDelivery })[state.view];
   const key = `${run.id}:${state.view}:${state.replay?.seq || 'live'}`;
   const foldKey = el => el.dataset.fold || el.querySelector(':scope > summary')?.textContent;
@@ -2166,6 +2167,12 @@ root.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   const run = state.replay?.run || state.run;
+  if(button.hasAttribute('data-open-market')){openMarket(run);return;}
+  if(button.hasAttribute('data-export-handoffs')){exportHandoffs(run);return;}
+  if(button.dataset.protectedRun&&!state.busy&&!state.replay){
+    selectRun(button.dataset.protectedRun);
+    return;
+  }
   if(button.hasAttribute('data-team-records')){
     const records=root.querySelector('#team-records');
     records?.focus({preventScroll:true});

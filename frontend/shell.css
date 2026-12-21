@@ -87,6 +87,8 @@
 .pref-row>div{flex-shrink:0;gap:6px}
 .pref-page :is(select,input:not([type=checkbox]),button,kbd){background:var(--shell-surface);border:1px solid var(--control-edge);padding:8px 12px;font:inherit;font-size:13px;border-radius:8px;color:var(--black);width:auto;min-height:34px;box-shadow:none}
 .pref-page :is(select,input:not([type=checkbox])){width:205px;max-width:42%;flex:none}
+.pref-row>.pref-limit{flex:0 0 auto;flex-direction:row;align-items:center;gap:9px;color:var(--secondary);font-size:13px}
+.pref-page .pref-limit input[type=number]{width:92px;max-width:none;font-variant-numeric:tabular-nums}
 .pref-page #shortcut-filter{width:100%;max-width:100%;margin-bottom:16px}
 .pref-page :is(select,button){cursor:pointer}
 .pref-page button:hover{background:var(--inset)}

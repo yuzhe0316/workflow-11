@@ -68,6 +68,26 @@ class Scope(unittest.TestCase):
             with self.assertRaises(ValueError):
                 split.assertions(profile, dict(report, **detail), True)
 
+    def test_recheck_must_match_original(self):
+        tests = dict(api=dict(checks=["create","cancel"]), e2e=dict(checks=["purchase","release"],
+                     amounts_cents={"before":10,"after":12,"claim":2,"remaining":80}))
+        split.compare_recheck(tests, dict(checks=["cancel","create"]), tests["e2e"])
+        with self.assertRaisesRegex(ValueError, "清单"):
+            split.compare_recheck(tests, dict(checks=["create","unused"]), tests["e2e"])
+        with self.assertRaisesRegex(ValueError, "金额"):
+            split.compare_recheck(tests, tests["api"], dict(tests["e2e"], amounts_cents={}))
+
+    def test_missing_audit_and_duplicate_checks(self):
+        profile = split.get_profile(dict(variant="rest",architecture={"domain":"reservation"}))
+        from workflow.whitebox.api_probe import CHECKS
+        report = dict(passed=True, tests=4, checks=list(CHECKS), restart=True, audit_entries=3)
+        split.assertions(profile, report, True)
+        for detail in (dict(audit_entries=2), dict(restart=False), dict(checks=list(CHECKS)+[CHECKS[0]],tests=5)):
+            with self.assertRaises(ValueError):
+                split.assertions(profile, dict(report, **detail), True)
+        with self.assertRaisesRegex(ValueError, "金额"):
+            split.assertions(split.finance, dict(amounts_cents=dict(before=10,after=12,claim=1,remaining=4)), True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -34,6 +34,11 @@ def unchanged(previous, variant, architecture):
     if (previous["variant"] != variant or previous.get("storage_schema") != 1
             or previous.get("delivery_status") != "verified" or previous.get("status") != "completed"):
         return False
+    original = previous.get("architecture") or {}
+    # User commitments can change even when a trusted renderer produces identical bytes.
+    if any(original.get(k) != architecture.get(k)
+           for k in ("kind", "domain", "data", "roles", "operations", "acceptance")):
+        return False
     from .split import sources
     candidate = dict(previous, architecture=architecture)
     for field in ("brand","theme"):
@@ -88,6 +93,24 @@ def seats(api_only, changed=None):
     return [(key, label) for key, label in roles if key in owners]
 
 
+def coding_roles(api_only, update):
+    """Use the same scope for dispatch and for checking the resulting CLI receipts."""
+    if update is None or update.get("status") == "fresh":
+        return seats(api_only)
+    if (update.get("status") not in ("planned", "assembled")
+            or not all(isinstance(update.get(k), list) for k in ("changed", "removed"))):
+        raise contracts.EvidenceError("本版编码分工缺少完整的改动范围。")
+    roles = seats(api_only, update["changed"] + update["removed"])
+    if update.get("roles") != [label for _, label in roles]:
+        raise contracts.EvidenceError("编码角色与冻结的改动文件不一致。")
+    return roles
+
+
+def assigned_files(api_only, role, files):
+    return {path: text for path, text in files.items()
+            if any(key == role for key, _ in seats(api_only, [path]))}
+
+
 def plan(state, files):
     baseline = state["replan"]["components"]
     before, after = baseline["files"], _hashes(files)
@@ -113,15 +136,25 @@ def plan(state, files):
 def annotate(tasks, update):
     if not update:
         return
+    affected = set()
     for task in tasks:
         path = task["path"]
+        upstream = [key for key in task["depends_on"] if key in affected]
+        changed = [name for name in update["changed"] + update["removed"]
+                   if (name.startswith("frontend/") if path.startswith("frontend/") else path == name)]
+        if changed or upstream:
+            affected.add(task["id"])
+        # Code ownership and regression reach are different. Unaffected checks still run.
+        verification = path == "backend/checks.py" or not path.startswith(("frontend/", "backend/"))
+        task["component_scope"] = dict(files=changed, upstream=upstream,
+            action="update_tests" if changed and verification else "change" if changed else
+                   "retest" if verification else "integrate" if upstream else "retain")
         if path == "backend/checks.py":
             task["component_action"] = ("更新检查并完整执行。" if path in update["changed"] else
                                         "保留原版检查内容，本版重新执行。")
         elif path.startswith(("frontend/", "backend/")):
-            changed = [name for name in update["changed"] if
-                       (name.startswith("frontend/") if path.startswith("frontend/") else path == name)]
             task["component_action"] = ("本版调整 " + "、".join(changed) if changed else
+                                        "文件沿用，需联调上游变更 " + "、".join(upstream) if upstream else
                                         "对应文件与原版一致，保留并参与整包验收。")
         else:
             task["component_action"] = "独立核对本版结果，不继承上版通过记录。"
@@ -130,7 +163,11 @@ def annotate(tasks, update):
 def verify(state, files):
     """Recompute the plan from the frozen parent digests before dispatch and after assembly."""
     if (state.get("replan") or {}).get("components"):
+        if not state["replan"].get("package"):
+            raise contracts.EvidenceError("本版组件计划缺少原始交付包摘要。")
         expected = plan(state, files)
         if state["spec"].get("component_plan") != expected:
             raise contracts.EvidenceError("组件改动范围与冻结规格不符，已停止装配。")
         return expected
+    if state["spec"].get("component_plan") is not None or (state.get("component_update") or {}).get("status") in ("planned", "assembled"):
+        raise contracts.EvidenceError("缺少冻结计划所引用的原版文件依据。")

@@ -105,6 +105,16 @@ def contract(profile):
 def assertions(profile, result, browser):
     names = result.get("checks", [])
     minimum = (4 if getattr(profile, "api_only", False) else 16) if browser else (8 if profile is finance else 11)
+    if browser and profile is finance:
+        amounts = result.get("amounts_cents")
+        if (not isinstance(amounts, dict)
+                or any(type(amounts.get(k)) is not int or amounts[k] < 0
+                       for k in ("before", "after", "claim", "remaining"))
+                or not amounts["claim"] or amounts["after"] - amounts["before"] != amounts["claim"]):
+            raise ValueError("审批前后金额未对平，需提供以分记录的支出、申请和余额。")
+    if browser and getattr(profile, "api_only", False) and profile.domain in ("reservation", "marketplace"):
+        if result.get("restart") is not True or result.get("audit_entries") != 3:
+            raise ValueError("资源接口缺少重启与三笔操作审计证据。")
     if getattr(profile, "domain", "") == "registry":
         minimum = (4 if profile.api_only else 18) if browser else 12
         if browser and (result.get("audit_entries") != 3 or
@@ -116,15 +126,15 @@ def assertions(profile, result, browser):
                         (profile.api_only and result.get("restart") is not True)):
             raise ValueError("缺少六笔交易审计或重启复验证据。")
     if (result.get("passed") is not True or not isinstance(names, list) or len(names) < minimum or
-            result.get("tests") != len(names) or not all(isinstance(n, str) for n in names)):
+            result.get("tests") != len(names) or not all(isinstance(n, str) and n.strip() for n in names)):
         raise ValueError("验收记录不完整，不能仅凭通过总数交付。")
+    if len({name.strip() for name in names}) != len(names):
+        raise ValueError("检查名称重复，无法确认覆盖范围。")
     if getattr(profile, "domain", "") == "exchange" and browser and not profile.api_only:
         from collections import Counter
         expected = dict(清单=2, 检索=1, 分类=2, 价格=2, 发布=1, 下单=3, 抢购=2, 取消=1, 交付=2, 收货=1, 隔离=1, 刷新=1, 审计=1)
         if Counter(name.partition(" · ")[0] for name in names) != expected:
             raise ValueError("交易检查的实际覆盖范围与冻结规则不符。")
-    if getattr(profile, "domain", "") in ("registry", "exchange") and len(set(names)) != len(names):
-        raise ValueError("检查名称重复，无法确认覆盖范围。")
     proof = {}
     for rule in contract(profile):
         targets = rule.get("http_assertions", rule["browser_assertions"]) if browser else rule["api_assertions"]
@@ -203,10 +213,6 @@ def _session(root, profile, prior=None):
             report = run_script(script, url)
             if not report["passed"]:
                 raise ValueError("浏览器验收未通过 · " + report.get("error", "缺少结果"))
-            if profile is finance:
-                amounts = report["amounts_cents"]
-                if amounts["claim"] <= 0 or amounts["after"] - amounts["before"] != amounts["claim"]:
-                    raise ValueError("审批前后金额未对平")
             return report
         except Empty:
             raise ValueError("等待项目服务启动超时") from None
@@ -314,6 +320,27 @@ def backend_revision(engine, state, failed):
     return dict(path=name, before=latest[name], after=hashes[name], reason=str(failed.get("error") or "")[:300])
 
 
+def _reusable(state, node, task):
+    """Only the latest result of this seat may authorize skipping a dispatch."""
+    if node.get("attempt", 0) < 2 or not task.get("route_signature"):
+        return None
+    stage, role = node["id"], task["role"]
+    last = next((a for a in reversed(state["agent_runs"]) if a["node"] == stage and a["role"] == role), None)
+    if not last or last["status"] != "completed" or last["id"] not in node["agent_ids"]:
+        return None
+    context = dict(task["context"])
+    if stage != "meeting":
+        context["spec_hash"] = state["spec_hash"]
+    output = last.get("output") or {}
+    if (last.get("route_signature") != task["route_signature"] or last.get("instruction") != task["instruction"]
+            or content.dump(last.get("context")) != content.dump(context) or output.get("error") or not output.get("summary")
+            or output["summary"] != last.get("summary")
+            or (stage == "review" and output.get("verdict") != "pass")
+            or (state.get("service_id") == "@codex" and last.get("model") != state["model"])):
+        return None
+    return last
+
+
 def run_node(engine, state, stage):
     node = engine._node(state, stage)
     solution = engine._workspace(state) / "solution"
@@ -340,6 +367,8 @@ def run_node(engine, state, stage):
         def job(role, label):
             payload = dict(kind="web_project", node=stage, seat=role, idea=state["idea"], scope=profile.SCOPE,
                            requirements=reqs, architecture=proposal, **(extra or {}))
+            if stage == "coding" and state["spec"].get("component_plan"):
+                payload["project_files"] = component_update.assigned_files(api_only, role, payload["project_files"])
             prompt = ("你负责" + label + "。应按用户需求和冻结验收项设计。交付范围严格遵照 scope。"
                       "仅返回 JSON，summary 为 200 字内独立建议，不能宣称已运行任何测试。" + instructions)
             if proposal.get("boundary"):
@@ -354,8 +383,9 @@ def run_node(engine, state, stage):
             diagnostic = state.get("_seat_notes", {}).get(stage, {}).get(role)
             if diagnostic:
                 payload["operator_diagnostic"] = diagnostic
-                prompt += ("operator_diagnostic 是待核实的补充线索。对照原异议、冻结条款与当前实际证据，"
-                           "不得将用户说明当成通过的证据或改变验收条件。")
+            # A diagnostic is extra input to the same seat, not a new routing identity.
+            prompt += ("如有 operator_diagnostic，请对照原异议、冻结条款与当前证据核实补充线索，"
+                       "不得将用户说明当成通过的证据或改变验收条件。")
             call, key, model, _ = provider.prepare_web_job(role, prompt, payload)
             def work():
                 response = call()
@@ -389,14 +419,14 @@ def run_node(engine, state, stage):
         jobs = [job(role, label) for role, label in roles]
         done = {}
         for task in jobs:
-            for prev in reversed(state["agent_runs"]):
-                if (prev["node"] == stage and prev["role"] == task["role"] and prev["status"] == "completed"
-                        and prev.get("route_signature") == task["route_signature"]
-                        and all(content.dump(prev["context"].get(k)) == content.dump(v) for k, v in task["context"].items())):
-                    done[task["role"]] = prev
-                    node.setdefault("reused_agent_ids", []).append(prev["id"])
-                    break
+            prev = _reusable(state, node, task)
+            if prev:
+                done[task["role"]] = prev
+                node.setdefault("reused_agent_ids", []).append(prev["id"])
         remaining = [job for job in jobs if job["role"] not in done]
+        if node["attempt"] > 1:
+            node["redispatch"] = dict(attempt=node["attempt"], retained=list(done),
+                                      dispatched=[j["role"] for j in remaining])
         if remaining:
             dispatch = engine._reviewers if stage in ("design_review", "review") else engine._agents
             done.update({r["role"]: r for r in dispatch(state, stage, remaining)})
@@ -483,7 +513,7 @@ def run_node(engine, state, stage):
     elif stage == "coding":
         current = sources(state)
         update = component_update.verify(state, current)
-        roles = component_update.seats(api_only, update["changed"] + update["removed"] if update else None)
+        roles = component_update.coding_roles(api_only, update)
         focus = {name:data for name,data in current.items()
                  if name != delivery_store.MARKER and (not update or name in update["changed"])}
         locked = state["spec"].get("theme")
@@ -534,6 +564,15 @@ def run_node(engine, state, stage):
         deliver(engine, state, solution, reqs, save)
 
 
+def compare_recheck(tests, cold, cold_probe):
+    """A passing count cannot replace a missing original check after extraction."""
+    for key, report in (("api", cold), ("e2e", cold_probe)):
+        if sorted(tests[key]["checks"]) != sorted(report["checks"]):
+            raise ValueError("解压复验与原工程的检查清单不一致，请核对本版验收范围。")
+    if tests["e2e"].get("amounts_cents") != cold_probe.get("amounts_cents"):
+        raise ValueError("解压复验的财务对账金额与原工程不一致。")
+
+
 def deliver(engine, state, solution, reqs, save):
     stage = "release"
     profile = get_profile(state)
@@ -581,6 +620,7 @@ def deliver(engine, state, solution, reqs, save):
         assertions(profile, cold, False)
         cold_probe = exercise(root, profile)
         assertions(profile, cold_probe, True)
+        compare_recheck(state["test_summary"], cold, cold_probe)
     state["traceability"]["summary"]["package_verified"] = True
     package.update(verified=True, cold_start=cold, cold_probe=cold_probe)
     state.update(package=package, delivery_status="verified")

@@ -93,6 +93,43 @@ class Choices(unittest.TestCase):
         self.assertEqual([row["id"] for row in result[1]["templates"]], ["T04", "T10"])
         self.check_choice(choose("计算器", "static_web"), "custom", "T02")
 
+    def test_existing_trade_theme_does_not_change_artwork(self):
+        from workflow.whitebox import split
+        previous = dict(variant="resource", architecture=proposal("split_web"), theme="blue", brand="拾光")
+        variant, plan, gap = choose("只改配色", "split_web", previous=previous, theme="amber")
+        self.assertEqual((variant, gap), ("resource", ""))
+        self.assertEqual(plan["template_revision"], 1)
+        before = split.sources(previous)
+        after = split.sources(dict(previous, architecture=plan, theme=plan["theme"]))
+        self.assertEqual([path for path in before if before[path] != after[path]], ["frontend/style.css"])
+        self.assertEqual(choose("二手交易平台", "split_web")[1]["template_revision"], 2)
+
+    def test_fresh_trade_requires_full_cli_receipts(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from workflow.whitebox import exchange
+        engine = SimpleNamespace(store=MagicMock())
+        results = engine.store._connection.return_value.__enter__.return_value.execute.return_value
+        for api_only in (False, True):
+            seats = ["logic", "markup"] if api_only else ["markup", "style", "logic"]
+            groups = dict(meeting=["product", "architect", "challenger"], planning=["pm", "scheduler", "estimator"],
+                          design_review=["test_lead", "risk_manager", "reviewer"], coding=seats,
+                          review=["product", "technology", "security"])
+            agents = [dict(id=stage+role, node=stage, role=role, model="fixture", status="completed",
+                           output={"verdict":"pass"}) for stage, roles in groups.items() for role in roles]
+            rows = [(a["node"], a["role"], a["id"], "cli", "succeeded") for a in agents]
+            state = dict(id="fixture", agent_runs=agents, component_update={"status":"fresh"},
+                         model="fixture", reasoning="", architecture={}, spec_hash="test",
+                         test_summary={"api":{"source_hash":"test"}})
+            results.fetchall.return_value = rows
+            self.assertEqual(len(exchange.receipt(engine, state, api_only)["roles"]), len(rows))
+            results.fetchall.return_value = [r for r in rows if r[:2] != ("coding", "logic")]
+            with self.assertRaisesRegex(ValueError, "coding / logic"):
+                exchange.receipt(engine, state, api_only)
+            state["component_update"] = {"status":"assembled"}
+            with self.assertRaisesRegex(ValueError, "改动范围"):
+                exchange.receipt(engine, state, api_only)
+
 
 if __name__ == "__main__":
     unittest.main()

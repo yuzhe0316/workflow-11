@@ -98,7 +98,12 @@ def route(proposal, request, *, required, message=None, previous=None):
             delivery_scope.bind(memo, message, request.removeprefix(message + "\n"))
         if domain == "exchange":
             from .whitebox.exchange import normalize
-            memo["template_revision"] = 2 if kind == "split_web" else 1
+            # Editing a V1 catalogue or theme must not silently upgrade the artwork.
+            prior = (previous or {}).get("architecture") or {}
+            same_web = (kind == "split_web" and prior.get("kind") == kind
+                        and prior.get("domain") == "exchange")
+            memo["template_revision"] = (prior.get("template_revision", 1) if same_web
+                                         else 2 if kind == "split_web" else 1)
             try:
                 memo["catalog"] = normalize(proposal.get("catalog"))
             except ValueError as error:

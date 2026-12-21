@@ -9,9 +9,15 @@ export function versionBar(run,state,e) {
   const origin=line.parent_number?'基于 V'+line.parent_number:line.parent?'来源版本已移除':'初始版本';
   const disabled=state.busy?'disabled':'';
   const mode=run.replan?'重新规划':run.baseline?'增量修改':run.source_id?'沿用规格':'';
+  const protection=run.version_protection;
+  const atSafe=protection?.safe===run.id;
+  const shortcut=protection&&line.head===protection.safe?
+    `<button type="button" class="safe-switch" data-protected-run="${e(atSafe?protection.failed:protection.safe)}" ${disabled}>
+      ${atSafe?'查看保留的 V'+e(protection.failed_number):'返回默认版本 V'+e(protection.safe_number)} ↗</button>`:'';
   return `<div class="version-bar"><button type="button" data-versions ${disabled} title="比较版本或恢复默认入口">
     <b>V${line.number}</b> 版本记录 <span aria-hidden="true">▾</span></button>
     <small>${e([origin,mode,line.head===run.id?'默认打开':'历史版本'].filter(Boolean).join(' · '))}</small>
+    ${shortcut}
     <button type="button" data-fork ${disabled}>从此版继续 ↗</button></div>`;
 }
 
@@ -35,8 +41,11 @@ function comparison(diff, e) {
     `<p><b>${label}</b>　${e(v.title)} · ${e(v.acceptance)}${v.element?` <code>#${e(v.element)}</code>`:''}</p>`+
     catalogChanges(v.catalog,other?.catalog)).join('');
   const file=r=>`<code>${e([r.before,r.after].filter(Boolean).map(v=>v.slice(0,12)).join(' → '))}</code>`;
+  const mapping=r=>[r.before,r.after].filter(Boolean)
+    .map(item=>item.contracts.length?'关联 '+e(item.contracts.join('、')):'').filter(Boolean).join(' → ');
   return `${diff.architecture_changed?'<p class="version-notice">工程形态、数据范围或领域已变更，本版需要独立验收。</p>':''}
-    <h3>需求与验收条件 ${diff.requirements?'<small>沿用 '+diff.matching+' 条</small>':''}</h3>${changes(diff.requirements,req)}
+    ${diff.commitments?.length?`<h3>产品范围与验收预期</h3>${changes(diff.commitments,mapping)}`:''}
+    <h3>冻结验收条款 ${diff.requirements?'<small>沿用 '+diff.matching+' 条</small>':''}</h3>${changes(diff.requirements,req)}
     <h3>源码变更 <small>文件摘要</small></h3>${changes(diff.files,file)}`;
 }
 

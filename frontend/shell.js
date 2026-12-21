@@ -9,7 +9,7 @@ const sections=[
 ];
 const defaults={
   nickname:'',theme:'light',accent:'blue',size:'normal',motion:true,typeface:'system',
-  participation:'auto',review:'auto',sort:'recent',notifications:'always',
+  participation:'auto',review:'auto',requestLimit:50,sort:'recent',notifications:'always',
   sound:false,notifyFinish:true,notifyReview:true,sendKey:'enter',archived:[],pinned:[]
 };
 const shortcuts=[
@@ -23,8 +23,16 @@ export const isSettings=name=>Object.hasOwn(settingsViews,name);
 export function createShell({state,root,api,icon,escape:e,statusText,toast,date,renderSide,switchView,
                                launch,openFinder,manage,showNewRun,renderMarkdown,selectRun}){
   const pref={...defaults};
-  let models=null, back='home', writing=Promise.resolve();
-  const composer=createComposer({state,root,icon,e,pref,launch,switchView,renderMarkdown,selectRun,api,toast,renderSide,getModels:()=>models});
+  let models=null, back='home', writing=Promise.resolve(), savingLimit=null;
+  // A draft may outlive the settings page. Use the saved limit at send time.
+  async function launchChat(payload){
+    if(payload.request_limit==null){
+      if(savingLimit && !(await savingLimit))throw Error('研发请求上限未保存，请在「设置 → 通用」核对后重试。');
+      payload.request_limit=pref.requestLimit;
+    }
+    return launch(payload);
+  }
+  const composer=createComposer({state,root,icon,e,pref,launch:launchChat,switchView,renderMarkdown,selectRun,api,toast,renderSide,getModels:()=>models});
   const renderHome=composer.render;
   let audio;
   const system=matchMedia('(prefers-color-scheme: dark)');
@@ -90,9 +98,11 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
     general:()=>group('个人偏好',
       row('称呼','仅用于首页问候，不会发送给模型。',`<input maxlength="24" data-pref="nickname" value="${e(pref.nickname)}" placeholder="可选">`)+
       row('项目排序','置顶的项目始终排在最前面。',select('sort',{recent:'最近更新',name:'项目名称'})))+
-      group('新建对话',
+      group('新项目',
       row('执行方式','全自动会跳过人工确认。所有方式都保留自动检查，发送需求后沿用此设置。',
-        `<select data-pref="participation">${options({auto:'全自动 · 跳过人工确认',guided:'关键节点由我确认',manual:'逐步推进'},defaultParticipation())}</select>`)),
+        `<select data-pref="participation">${options({auto:'全自动 · 跳过人工确认',guided:'关键节点由我确认',manual:'逐步推进'},defaultParticipation())}</select>`)+
+      row('研发请求上限','每个新项目最多可向模型发起的请求次数，含重试，不含前期对话。达到上限后暂停。已有项目各版本共享原预算，可在协作台调整。',
+        `<span class="pref-limit"><input type="number" data-pref="requestLimit" aria-label="新项目研发请求上限" value="${e(pref.requestLimit)}" min="1" max="1000" step="1" required>次</span>`)),
     appearance:()=>group('工作区',
       row('外观模式','选择浅色、深色或跟随系统。',select('theme',{light:'浅色',dark:'深色',system:'跟随系统'}))+
       row('强调色','调整选择控件和焦点颜色，保留品牌和任务状态色。',select('accent',{blue:'靛蓝',purple:'紫罗兰',amber:'琥珀'}))+
@@ -204,6 +214,21 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
   root.addEventListener('change',async event=>{
     const field=event.target,key=field.dataset.pref;
     if(!key)return;
+    if(key==='requestLimit'){
+      if(!field.validity.valid){
+        field.value=pref.requestLimit;
+        toast('请输入 1 至 1000 之间的整数，已保留原上限。');
+        return;
+      }
+      const pending=save({requestLimit:field.valueAsNumber});
+      savingLimit=pending;
+      const saved=await pending;
+      if(savingLimit===pending){
+        savingLimit=null;
+        if(!saved)field.value=pref.requestLimit;
+      }
+      return;
+    }
     const value=field.type==='checkbox'?field.checked:field.value.trim();
     if(key==='sound'&&value)unlockAudio();
     if(key==='nickname')field.value=value;

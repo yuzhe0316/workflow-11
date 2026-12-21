@@ -226,12 +226,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if path.startswith('/api/showcase/'):
             case = self.server.showcase
             route = path.removeprefix('/api/showcase/')
-            if method == 'GET' and route == 'story':
-                case.load()
-                return 200, case.data
-            if method == 'GET' and route == 'download':
-                return 200, FileDownload(case.download(), 'application/zip', 'Heliu-Market-Demo.zip')
-            return case.request(method, route, self.headers.get('X-User'), self._read_body() if method == 'POST' else {})
+            body = self._read_body() if method == 'POST' else {}
+            if route == 'reset' and method == 'POST':
+                if not isinstance(body.get('run'), str):
+                    raise ApiError(400, 'missing_run', '请指定要预览的项目。')
+                return case.start(self.server.whitebox, body['run'], body.get('sha256'))
+            return case.request(method, route, self.headers, body)
         if path == "/api/kernel" or path.startswith("/api/kernel/"):
             return self._kernel_route(method, path, query)
         workspace = self.server.workspace
@@ -488,7 +488,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         engine = self.server.whitebox
         if len(parts) == 3:
             if method == "GET":
-                return 200, engine.get_run(run_id)
+                run = engine.get_run(run_id)
+                self.server.showcase.describe(run)
+                return 200, run
             if method == "DELETE":
                 return 200, engine.delete_run(run_id)
             raise ApiError(405, "method_not_allowed", "该白盒运行只支持读取或删除。")
@@ -792,15 +794,13 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         return result
 
     def _static(self, path):
-        if path in ('/market/index.html', '/market/app.js', '/market/style.css'):
-            case = self.server.showcase
-            case.load()
-            name = path.split('/')[-1]
-            data = case.files['frontend/' + name]
-            if name == 'app.js':
-                data = data.replace("'/api/", "'/api/showcase/")
-            mime = {'index.html':'text/html','app.js':'text/javascript','style.css':'text/css'}[name]
-            return self._send(200, data.encode(), mime+'; charset=utf-8', market_page=name=='index.html')
+        if path.startswith('/market/'):
+            key, _, name = path.removeprefix('/market/').partition('/')
+            asset = self.server.showcase.asset(key, name)
+            if not asset:
+                raise ApiError(404, 'preview_missing', '预览已结束，请重新打开。')
+            data, mime = asset
+            return self._send(200, data, mime+'; charset=utf-8', market_page=name=='index.html')
         files = {
             "/": ("index.html", "text/html; charset=utf-8"),
             "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -825,6 +825,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             "/diagnosis.js": ("diagnosis.js", "text/javascript; charset=utf-8"),
             "/showcase.js": ("showcase.js", "text/javascript; charset=utf-8"),
             "/showcase.css": ("showcase.css", "text/css; charset=utf-8"),
+            "/node-results.css": ("node-results.css", "text/css; charset=utf-8"),
             "/exchange-preview.png": ("exchange-preview.png", "image/png"),
             "/quality.css": ("quality.css", "text/css; charset=utf-8"),
             "/composer.js": ("composer.js", "text/javascript; charset=utf-8"),

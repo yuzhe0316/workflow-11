@@ -1,87 +1,142 @@
-"""Read-only case study with a disposable SQLite store for classroom transactions."""
+"""Session-scoped previews of verified, locally reproducible split applications."""
+from email.message import Message
 from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 from io import BytesIO
 import json
 from pathlib import Path
 import re
+from secrets import token_hex
 from tempfile import TemporaryDirectory
 from threading import RLock
-from zipfile import ZipFile, ZIP_DEFLATED
+from types import SimpleNamespace
+from zipfile import BadZipFile, ZipFile
 
-from .whitebox import delivery_store, exchange, split
+from .whitebox import split
 
-ROOT = Path(__file__).resolve().parents[1]
+MARKET_THUMBNAIL = '09ec00f4011415d6784e5fee568ada3808c01437bc96c3af67639149312b2162'
+ASSETS = {'index.html': 'text/html', 'app.js': 'text/javascript', 'style.css': 'text/css'}
+
+
+def _approved_files(run):
+    package = run.get('package') or {}
+    if (run.get('replay') or run.get('status') != 'completed' or run.get('delivery_status') != 'verified'
+            or not package.get('verified') or not package.get('sha256') or run.get('variant') not in ('resource', 'finance')):
+        raise ValueError('此交付物不支持预览。')
+    # The exact same installed renderer and allowlisted data as the cold-start gate.
+    # Never load scripts from the ZIP, a previous session or the project's working folder.
+    split.verify_contract(run, split.get_profile(run))
+    return split.sources(run)
+
+
+class _Session:
+    def __init__(self, files, key):
+        self.tmp = TemporaryDirectory(prefix='heliu-preview-')
+        try:
+            folder = Path(self.tmp.name)
+            db = folder / 'preview.sqlite3'
+            source = folder / 'server.py'
+            source.write_bytes(files['backend/server.py'].encode())
+            spec = spec_from_file_location('_heliu_preview_' + key, source)
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.initialize(db)
+            self.server = SimpleNamespace(db=db, database=db, server_port=0)
+            self.handler = module.Handler
+            self.assets = {name: files['frontend/' + name] for name in ASSETS}
+            self.assets['index.html'] = (self.assets['index.html'].replace('src="/app.js"', 'src="./app.js"')
+                                         .replace('href="/style.css"', 'href="./style.css"'))
+            self.assets['app.js'] = self.assets['app.js'].replace("'/api/", "'/api/showcase/" + key + "/")
+        except Exception:
+            self.tmp.cleanup()
+            raise
+
+    def request(self, method, route, headers, body):
+        # Invoke the delivered handler in memory. No extra listener, cookies or desktop credentials.
+        if method not in ('GET', 'POST') or not re.fullmatch(r'[a-z0-9_/-]{1,120}', route):
+            return 404, dict(error='未知预览操作。')
+        request = self.handler.__new__(self.handler)
+        request.command, request.path, request.server = method, '/api/' + route, self.server
+        request.headers = Message()
+        request.headers['Host'] = '127.0.0.1:0'
+        for name in ('X-User', 'X-Finance-Role'):
+            for value in headers.get_all(name, []):
+                request.headers[name] = value
+        payload = json.dumps(body, ensure_ascii=False).encode() if method == 'POST' else b''
+        request.rfile = BytesIO(payload)
+        request.headers['Content-Type'] = 'application/json'
+        request.headers['Content-Length'] = str(len(payload))
+        result = 503, dict(error='预览未返回数据。')
+
+        def capture(status, data):
+            nonlocal result
+            result = status, data
+
+        request.reply = request._reply = capture
+        getattr(request, 'do_' + method)()
+        return result
 
 
 class Showcase:
     def __init__(self):
         self.lock = RLock()
-        self.tmp = self.db = self.market = None
+        self.sessions = {}
+
+    def describe(self, run):
+        run.pop('preview_app', None)
+        run.pop('market_available', None)
+        try:
+            _approved_files(run)
+        except (ValueError, KeyError, OSError, TypeError, AttributeError, IndexError):
+            return
+        domain = 'finance' if run['variant'] == 'finance' else run['architecture']['domain']
+        run['preview_app'] = dict(title=run['title'], domain=domain)
+        run['market_available'] = run['package']['sha256'] == MARKET_THUMBNAIL
+
+    def start(self, engine, run_id, digest):
+        run = engine.get_run(run_id)
+        try:
+            files = _approved_files(run)
+            if digest != run['package']['sha256']:
+                raise ValueError
+            payload, _ = engine.package_bytes(run_id)
+            if sha256(payload).hexdigest() != digest:
+                raise ValueError
+            with ZipFile(BytesIO(payload)) as archive:
+                names = archive.namelist()
+                for name, text in files.items():
+                    path = 'solution/' + name
+                    expected = text.encode()
+                    if (names.count(path) != 1 or archive.getinfo(path).file_size != len(expected)
+                            or archive.read(path) != expected):
+                        raise ValueError
+        except (ValueError, KeyError, OSError, TypeError, AttributeError, IndexError, BadZipFile):
+            return 409, dict(error='交付包与当前验收记录或本机模板不一致，请查看原始交付包。')
+        with self.lock:
+            key = token_hex(16)
+            session = _Session(files, key)
+            if len(self.sessions) >= 4:
+                self.sessions.pop(next(iter(self.sessions))).tmp.cleanup()
+            self.sessions[key] = session
+            return 200, dict(session=key)
+
+    def asset(self, key, name):
+        with self.lock:
+            if key in self.sessions and name in ASSETS:
+                return self.sessions[key].assets[name].encode(), ASSETS[name]
+
+    def request(self, method, path, headers, body):
+        key, _, route = path.partition('/')
+        with self.lock:
+            session = self.sessions.get(key)
+            if not session:
+                return 410, dict(error='预览已结束，请重新打开。')
+            if route == 'close' and method == 'POST':
+                self.sessions.pop(key).tmp.cleanup()
+                return 200, dict(closed=True)
+            return session.request(method, route, headers, body)
 
     def close(self):
         with self.lock:
-            if self.tmp:
-                self.tmp.cleanup()
-                self.tmp = self.db = None
-
-    def load(self):
-        with self.lock:
-            if self.market:
-                return
-            data = json.loads((ROOT / 'config/exchange-showcase.json').read_bytes())
-            profile = exchange.profile(False, data['catalog'])
-            files = delivery_store.bind(dict(id=data['run'], storage_schema=1, variant='resource',
-                                        architecture=dict(domain='exchange')), profile.render('闲置市集', 'blue'))
-            # The receipt uses the original coding manifest order, including the instance marker.
-            if split.signature(files) != data['sources']:
-                raise ValueError('演示源码与历史回执不一致。')
-            # Only the installed module is loaded. No project files or archive code are executed.
-            spec = spec_from_file_location('_heliu_demo_market', ROOT / 'workflow/exchange/server.py')
-            market = module_from_spec(spec)
-            spec.loader.exec_module(market)
-            market.CONFIG = dict(domain='exchange', brand='闲置市集', api_only=False, **data['catalog'])
-            market.PUBLIC = {k:market.CONFIG[k] for k in ('title','brand','categories')}
-            market.FINGERPRINT = sha256(json.dumps(market.CONFIG, sort_keys=True).encode()).hexdigest()
-            self.files, self.data, self.market = files, data, market
-
-    def download(self):
-        self.load()
-        buf = BytesIO()
-        with ZipFile(buf, 'w', ZIP_DEFLATED) as z:
-            for name, text in self.files.items():
-                z.writestr('solution/' + name, text.encode())
-            z.writestr('solution/启动演示.cmd', '@echo off\r\ncd /d "%~dp0"\r\npython backend/server.py --db demo.sqlite3\r\npause\r\n')
-            z.writestr('README.txt', '闲置市集 · 课堂演示提取版，含原项目六个文件和实跑摘要，非原始封存包。\n'
-                       '解压后用 Python 3.11+ 运行 solution/启动演示.cmd，浏览器打开 http://127.0.0.1:8765 。\n'
-                       '或在 solution 下运行 python backend/server.py --db demo.sqlite3 。\n'
-                       '切换 Bob 购买，Alice 交付，Bob 收货。使用模拟身份，不涉及真实支付。')
-            z.writestr('evidence.json', json.dumps(self.data, ensure_ascii=False, indent=2))
-        return buf.getvalue()
-
-    def request(self, method, route, user, body):
-        self.load()
-        with self.lock:
-            m = self.market
-            try:
-                if method == 'POST' and route == 'reset':
-                    self.close()
-                if self.tmp is None:
-                    tmp = TemporaryDirectory(prefix='heliu-market-')
-                    db = Path(tmp.name) / 'market.sqlite3'
-                    m.initialize(db)
-                    self.tmp, self.db = tmp, db
-                if method == 'POST' and route == 'reset':
-                    return 200, dict(ready=True)
-                if user not in m.USERS:
-                    return 403, dict(error='请选择有效的演示身份。')
-                if method == 'GET' and route == 'dashboard':
-                    return 200, m.dashboard(self.db, user)
-                hit = re.fullmatch(r'listings/([1-9][0-9]{0,17})/buy|orders/([1-9][0-9]{0,17})/(cancel|handover|confirm)', route)
-                if method != 'POST' or (not hit and route != 'listings'):
-                    return 404, dict(error='找不到演示操作。')
-                action = (hit[3] or 'buy') if hit else 'publish'
-                key = int(hit[1] or hit[2]) if hit else None
-                return (201 if action in ('publish','buy') else 200), m.change(self.db, user, body, action, key)
-            except m.Invalid as error:
-                return error.code, dict(error=str(error))
+            while self.sessions:
+                self.sessions.popitem()[1].tmp.cleanup()

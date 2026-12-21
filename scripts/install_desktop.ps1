@@ -6,12 +6,18 @@ $ErrorActionPreference = 'Stop'
 function Set-HeliuShortcutIdentity([string]$Path, [string]$Destination) {
     # WScript.Shell cannot set System.AppUserModel.ID. Use the Windows property
     # store so pinning the shortcut groups it with the running Electron window.
-    if (-not ('HeliuShortcut' -as [type])) {
+    if (-not ('HeliuDesktopShortcut' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
-public static class HeliuShortcut {
+public static class HeliuDesktopShortcut {
+    [DllImport("shell32.dll", ExactSpelling=true, CharSet=CharSet.Unicode)]
+    static extern void SHChangeNotify(int change, uint flags, string path, IntPtr unused);
+    public static void Notify(string path, bool replaced) {
+        // SHCNE_UPDATEITEM or SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSHNOWAIT.
+        SHChangeNotify(replaced ? 0x2000 : 0x0002, 0x2005, path, IntPtr.Zero);
+    }
     [StructLayout(LayoutKind.Sequential)]
     struct Key { public Guid format; public uint id; }
     [StructLayout(LayoutKind.Explicit, Size = 24)]
@@ -48,7 +54,31 @@ public static class HeliuShortcut {
 }
 '@
     }
-    [HeliuShortcut]::SetAppId($Path, $Destination, 'Heliu.Workbench')
+    [HeliuDesktopShortcut]::SetAppId($Path, $Destination, 'cn.heliu.Workbench.Desktop')
+}
+
+function Test-HeliuShortcutTarget([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $true }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $existing = $shell.CreateShortcut($Path)
+    try {
+        $target = $existing.TargetPath
+        return ($target -and $target.StartsWith(($program + '\'), [StringComparison]::OrdinalIgnoreCase) -and
+                [IO.Path]::GetFileName($target) -eq 'Heliu.exe')
+    } finally {
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($existing)
+    }
+}
+
+function Install-HeliuShortcut([string]$Source, [string]$Path, [string]$Backup) {
+    $replaced = Test-Path -LiteralPath $Path
+    if ($replaced) {
+        if (-not (Test-HeliuShortcutTarget $Path)) { throw "快捷方式已更改，未替换 $Path" }
+        [IO.File]::Replace($Source, $Path, $Backup)
+    } else {
+        [IO.File]::Move($Source, $Path)
+    }
+    [HeliuDesktopShortcut]::Notify($Path, $replaced)
 }
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -62,9 +92,7 @@ $exe = Join-Path $folder 'Heliu.exe'
 $desktop = [Environment]::GetFolderPath('DesktopDirectory')
 $link = Join-Path $desktop '合流.lnk'
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut($link)
-if ((Test-Path -LiteralPath $link) -and
-    -not $shortcut.TargetPath.StartsWith(($program + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+if (-not (Test-HeliuShortcutTarget $link)) {
     throw '已有其他同名桌面快捷方式，请先将它改名。'
 }
 if (-not (Test-Path -LiteralPath $build)) {
@@ -83,7 +111,6 @@ if ($WithProjects) {
     & (Join-Path $folder 'resources\python\python.exe') -I -B -X utf8 (Join-Path $PSScriptRoot 'seed_desktop.py') $source $destination
     if ($LASTEXITCODE -ne 0) { throw '项目复制未完成，未更新桌面快捷方式。' }
 }
-[void][Runtime.InteropServices.Marshal]::ReleaseComObject($shortcut)
 $transaction = [Guid]::NewGuid().ToString('N')
 $staging = Join-Path $build "shortcut-$transaction"
 [void][IO.Directory]::CreateDirectory($staging)
@@ -98,14 +125,20 @@ $shortcut.Description = '合流 · 多智能体软件工程工作台'
 $shortcut.Save()
 [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shortcut)
 Set-HeliuShortcutIdentity $draft $ready
-if (Test-Path -LiteralPath $link) {
-    $existing = $shell.CreateShortcut($link)
-    $owned = $existing.TargetPath.StartsWith(($program + '\'), [StringComparison]::OrdinalIgnoreCase)
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($existing)
-    if (-not $owned) { throw '桌面快捷方式已更改，未替换。' }
-    [IO.File]::Replace($ready, $link, (Join-Path $staging 'previous.lnk'))
-} else {
-    [IO.File]::Move($ready, $link)
+Install-HeliuShortcut $ready $link (Join-Path $staging 'previous.lnk')
+# Register the same AppUserModelID, name and icon where Windows resolves taskbar groups.
+# Leave pinned items and other applications' shortcuts untouched.
+try {
+    $programs = [Environment]::GetFolderPath('Programs', 'Create')
+    $menu = Join-Path $programs '合流.lnk'
+    if (-not (Test-HeliuShortcutTarget $menu)) {
+        $menu = Join-Path $programs '合流工作台.lnk'
+    }
+    $menuDraft = Join-Path $staging 'menu.lnk'
+    [IO.File]::Copy($link, $menuDraft)
+    Install-HeliuShortcut $menuDraft $menu (Join-Path $staging 'previous-menu.lnk')
+} catch {
+    Write-Warning "已安装桌面快捷方式，开始菜单快捷方式未更新。$($_.Exception.Message)"
 }
 if (Get-Process -Name 'Heliu' -ErrorAction SilentlyContinue) {
     Write-Warning '合流仍在运行。退出所有合流窗口后再打开新快捷方式，即可使用新版。'

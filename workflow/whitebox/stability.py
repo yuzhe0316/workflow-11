@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import math
 import re
+import unicodedata
 
 from .engine import WhiteboxError
 from ..architecture import SPLIT
@@ -34,7 +35,7 @@ def resolution(state):
     if status == "waiting_human":
         return "decision"
     if state.get("pause"):
-        return "decision" if state["pause"]["reason"] in ("stalled", "review_dispute") else "paused"
+        return "decision" if state["pause"]["reason"] in ("stalled", "review_dispute", "retry_limit") else "paused"
     return {"failed":"blocked","cancelled":"stopped"}.get(status, "active")
 
 
@@ -59,6 +60,8 @@ def refresh(engine, state):
             state["pause"] = dict(reason="review_dispute", message="补证后仍有阻塞意见，已停止本版复核。请从此版继续，调整方案后重新验收。")
         else:
             state["pause"] = dict(reason="stalled", message="复核发现阻塞问题。可补充一次可核实的证据，原版和已通过的审查记录均保留。")
+    elif state.get("retry_progress", {}).get("exhausted"):
+        state["pause"] = dict(reason="retry_limit", message="补充证据后同一组角色仍未通过。本版已停止重试，请从版本记录调整方案后继续。")
     elif state.get("stalled"):
         state["pause"] = dict(reason="stalled", message="同一原因反复失败或返修没有改变源码。请补充复现证据或说明调整再重试。")
     if state["status"] == "failed" and state.get("pause"):
@@ -82,6 +85,20 @@ def failed(engine, state, node, error):
         return
     if any(k == "receipt_pending" for _, k in kinds):
         return
+    if state["variant"] in SPLIT and batch and not state.get("review_hold"):
+        # The error wording is not progress. Group equivalent failed seats by real inputs,
+        # keeping the operator's supplemental note out of the comparison.
+        inputs = [(r["role"], r.get("route_signature"),
+                   {k:v for k,v in (r.get("context") or {}).items() if k != "operator_diagnostic"})
+                  for r in sorted(batch, key=lambda item:item["role"]) if r.get("node") == node["id"]]
+        key = sha256(json.dumps([node["id"], state.get("spec_hash"), inputs], sort_keys=True).encode()).hexdigest()
+        groups = state.setdefault("_failure_groups", {})
+        groups[key] = count = groups.get(key, 0) + 1
+        state["retry_progress"] = dict(node=node["id"], roles=sorted({r["role"] for r in batch}),
+                                       occurrences=count, exhausted=count >= 3)
+        if count >= 2:
+            state["stalled"] = True
+        return
     code = getattr(error, "code", "")
     signature = sha256(json.dumps([node["id"], state.get("spec_hash"), state.get("sources"),
                                    code, kinds or str(error)[:800]], sort_keys=True).encode()).hexdigest()
@@ -93,8 +110,12 @@ def failed(engine, state, node, error):
 
 def allow_retry(state, note):
     note = note.strip()
-    if len(note) < 4 or len(note) > 2000 or note == state.get("last_retry_note"):
+    clean = re.sub(r"[\s。，、,;；!！?？]+", "", unicodedata.normalize("NFKC", note).casefold())
+    fingerprint = sha256((state["stage"] + "\n" + clean).encode()).hexdigest()
+    used = state.setdefault("_retry_evidence", [])
+    if len(clean) < 4 or len(note) > 2000 or note == state.get("last_retry_note") or fingerprint in used:
         raise WhiteboxError("请记录本次新增的复现信息或已做的调整，至少 4 个字。", code="evidence_required")
+    used.append(fingerprint)
     if state["variant"] in SPLIT:
         stage = state["stage"]
         hold = state.pop("review_hold", None)

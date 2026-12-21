@@ -1,7 +1,8 @@
 // Isolated Electron profile. No provider requests are permitted during the walkthrough.
 const {_electron}=require('playwright-core'),path=require('node:path'),os=require('node:os'),fs=require('node:fs'),assert=require('node:assert/strict');
 (async()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'heliu-show-'));
+ const root=process.env.HELIU_TEST_MARKET_ROOT;
+ if(!root||!path.basename(root).startsWith('heliu-preview-'))throw Error('Use scripts/verify_market_desktop.py');
  const exe=path.resolve(process.argv[2]||'dist/Heliu-win32-x64','Heliu.exe');
  const local=path.join(root,'AppData','Local'),roaming=path.join(root,'AppData','Roaming');
  for(const dir of [local,roaming])fs.mkdirSync(dir,{recursive:true});
@@ -22,20 +23,119 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
   p.on('response',r=>{if(!r.ok())console.log('HTTP',new URL(r.url()).pathname,r.status())});
   const shot=async name=>{await p.waitForTimeout(350);await p.screenshot({path:'.taste-skill/'+name+'.png',scale:'css'})};
   const q=s=>p.locator(s).first();
-  await q('[data-showcase]').waitFor();await shot('market-home');
-  await q('#home-idea').fill('保留原来的需求');
-  await q('[data-showcase]').click();await q('.case-view article img').waitFor();await shot('market-cover');
-  assert.equal(await p.locator('.case-view nav button').count(),10);
-  await q('[data-auto]').click();await q('[data-auto]:has-text("暂停")').click();
-  for(let k=1;k<10;k++){
-    await p.keyboard.press('ArrowRight');
-    assert.equal(await q('[aria-current="step"]').getAttribute('data-index'),String(k));
-    await shot('market-step-'+(k+1));
-    if(k===7)assert.equal(await p.locator('.case-checks span').count(),20);
+  await q('#home-idea').waitFor();
+  assert.equal(await p.locator('[data-showcase],#run-limit').count(),0);
+  if(process.env.HELIU_TEST_RECOVERY){
+    await q('[data-recent="'+process.env.HELIU_TEST_RECOVERY+'"]').click();
+    await q('[data-result=WB10]').waitFor();
+    assert.match(await q('[data-protected-run]').innerText(),/V2/);
+    await q('[data-protected-run]').click();
+    await q('.retry-scope').waitFor();
+    assert.match(await q('.retry-scope').innerText(),/已复用.*任务拆解、工时估算.*重新派发.*依赖排期/s);
+    assert.match(await q('.crew-recovery').innerText(),/已失败 3 次/);
+    assert.equal(await p.locator('.crew-jobs .crew-job:visible').count(),3);
+    assert.equal(await p.locator('.crew-jobs .nt-state:visible').filter({hasText:'已复用'}).count(),2);
+    await shot('recovery-stopped');
+    await q('[data-protected-run]').click();
+    await q('[data-result=WB10]').waitFor();
+    assert.deepEqual(errors,[]);
+    console.log('PASS desktop V1 → V2 failure and dispatch history → V1');
+    return;
   }
-  const zip=await p.evaluate(async()=>{const r=await fetch('/api/showcase/download');return [r.status,(await r.arrayBuffer()).byteLength]});
-  assert.equal(zip[0],200);assert(zip[1]>10000);
-  await q('[data-next]').click();
+  if(process.env.HELIU_TEST_ITERATION){
+    await q('[data-recent="'+process.env.HELIU_TEST_ITERATION+'"]').click();
+    await q('[data-result=WB10]').waitFor();
+    await q('[data-team-phase=planning]').click();
+    assert.match(await q('[data-result=WB04]').innerText(),/跳过编码调用/);
+    assert.equal(await p.locator('.plan-task [data-action=change]').count(),0);
+    await shot('iteration-retest');
+    await q('[data-versions]').click();
+    await q('.version-detail').waitFor();
+    assert.match(await q('.version-detail').innerText(),/验收预期 · 取消后允许再次预订/);
+    await shot('iteration-diff');
+    await q('[data-target="'+process.env.HELIU_TEST_THEME+'"]').click();
+    await q('.version-dialog [data-open]').click();
+    await q('.version-bar b').filter({hasText:'V2'}).waitFor();
+    await q('[data-team-phase=planning]').click();
+    await q('.plan-task [data-action=change]').waitFor();
+    assert.equal(await p.locator('.plan-task [data-action=change]').count(),1);
+    assert.equal(await p.locator('.plan-task [data-action=retain]').count(),2);
+    await shot('iteration-theme');
+    assert.deepEqual(errors,[]);
+    console.log('PASS desktop V4 retest, V3 vs V4 criteria and V2 theme-only routing');
+    return;
+  }
+  if(process.env.HELIU_TEST_FINANCE){
+    await q('[data-recent="'+process.env.HELIU_TEST_FINANCE+'"]').click();
+    await q('[data-result=WB10]').waitFor();
+    await q('[data-export-handoffs]').waitFor();
+    for(let k=1;k<=10;k++){
+      await p.locator('.crew-steps button').nth(k-1).click();
+      await q('[data-result=WB'+String(k).padStart(2,'0')+']').waitFor();
+      assert.equal(await p.locator('.handoff-title,.market-shot,.crew-placeholder').count(),0);
+      if(k===7||k===8)assert.equal(await p.locator('.node-checks span').count(),k===7?8:16);
+      if([4,8,10].includes(k))await shot('finance-WB'+k);
+    }
+    await q('[data-open-market]').click();
+    const frame=p.frameLocator('.case-view iframe'), el=s=>frame.locator(s);
+    await el('#metrics .metric strong').first().waitFor();
+    await el('#newClaim').click();
+    await el('#title').fill('验收课题耗材');
+    await el('#applicant').fill('陈老师');
+    await el('#department').selectOption('engineering');
+    await el('#category').selectOption('教学材料');
+    await el('#amount').fill('1286.50');
+    await el('#submitClaim').click();
+    const row=el('#entries tr').filter({hasText:'验收课题耗材'});
+    await row.locator('.pending').waitFor();
+    await el('#role').selectOption('finance');
+    await row.locator('.viewClaim').click();
+    await el('#approve').click();
+    await row.locator('.approved').waitFor();
+    await shot('finance-preview');
+    await q('[data-exit]').click();
+    await q('[data-open-market]').click();
+    await el('#metrics .metric strong').first().waitFor();
+    await el('#navLedger').click();
+    await el('#entries tr[data-claim-id]').first().waitFor();
+    assert.equal(await row.count(),0);
+    assert.equal(await el('body').evaluate(async()=> {
+      const key=location.pathname.split('/')[2];
+      const data=await (await fetch('/api/showcase/'+key+'/dashboard')).json();
+      return data.claims.some(c=>c.title==='验收课题耗材');
+    }),false);
+    await q('[data-exit]').click();
+    assert.deepEqual(errors,[]);
+    console.log('PASS finance 10 nodes, verified export, isolated submit, approve and reopen');
+    return;
+  }
+  await shot('new-home');
+  await q('#open-settings').click();await q('[data-view=general]').click();
+  assert.equal(await q('[data-pref=requestLimit]').inputValue(),'50');
+  await shot('new-general');
+  await q('#pref-back').click();await q('[data-recent="wb-71b92bec79"]').click();
+  await q('[data-result=WB10]').waitFor();
+  const report=await p.evaluate(async()=>{
+    let content;
+    const create=URL.createObjectURL;
+    const click=HTMLAnchorElement.prototype.click;
+    try{
+      URL.createObjectURL=blob=>{content=blob;return create(blob)};
+      HTMLAnchorElement.prototype.click=function(){};
+      document.querySelector('[data-export-handoffs]').click();
+      return await content.text();
+    }finally{HTMLAnchorElement.prototype.click=click;URL.createObjectURL=create}
+  });
+  assert.equal((report.match(/^## WB/gm)||[]).length,10);
+  for(let k=1;k<=10;k++){
+    const code='WB'+String(k).padStart(2,'0');
+    await p.locator('.crew-steps button').nth(k-1).click();
+    await q('[data-result="'+code+'"] .handoff-title').waitFor();
+    assert.equal(await p.locator('.crew-placeholder').count(),0);
+    if([4,7,8,10].includes(k))await shot('real-'+code);
+    if(k===7||k===8)assert.equal(await p.locator('.node-checks span').count(),k===7?13:20);
+  }
+  await q('[data-open-market]').click();
   const shop=p.frameLocator('.case-view iframe');
   const el=s=>shop.locator(s).first();
   await el('[data-listing]').waitFor();await shot('market-live');
@@ -55,13 +155,10 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
   assert.equal(await shop.locator('[data-order]:visible').count(),0);
   await q('[data-reset]').click();await el('[data-listing][data-status="available"]').waitFor();
   assert.equal(await shop.locator('[data-listing][data-status="available"]').count(),8);
-  await q('header [data-shop]').click();await q('.case-view article img').waitFor();
-  await shot('market-close');
-  await q('[data-exit]').click();
-  assert.equal(await q('#home-idea').inputValue(),'保留原来的需求');
+  await q('[data-exit]').click();await q('[data-result=WB10]').waitFor();
   await testMonitor(p,shot);
   assert.deepEqual(errors,[]);
-  console.log('PASS desktop case, 10 chapters, download, 3 identities, purchase, handover, receipt, reset, draft preserved');
+  console.log('PASS desktop, clean composer, settings, ten CLI handoffs, 13 + 20 checks, 3 identities, purchase, delivery, receipt, reset and live counters');
  }catch(e){if(p)await p.screenshot({path:'.taste-skill/show-fail.png',scale:'css'}).catch(()=>{});throw e}
  finally{await app.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -8,13 +8,14 @@ from .resource import ROOT, PALETTE
 
 def receipt(engine, state, api_only):
     """Correlate local CLI dispatches with role results, not provider attestation."""
-    from .component_update import seats
+    from .component_update import coding_roles
     update = state.get("component_update")
-    changed = update["changed"] + update["removed"] if update else None
+    if update and update.get("status") not in ("fresh", "assembled"):
+        raise ValueError("本版组件尚未完成装配，不能签收。")
     expected = dict(meeting=("product", "architect", "challenger"),
                     planning=("pm", "scheduler", "estimator"),
                     design_review=("test_lead", "risk_manager", "reviewer"),
-                    coding=tuple(role for role, _ in seats(api_only, changed)),
+                    coding=tuple(role for role, _ in coding_roles(api_only, update)),
                     review=("product", "technology", "security"))
     runs = {(a["node"], a["role"]): a for a in state["agent_runs"]}
     with engine.store._connection() as db:

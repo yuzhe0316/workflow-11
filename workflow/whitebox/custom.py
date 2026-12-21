@@ -98,25 +98,26 @@ def _prior_job(state, node, job):
         return None
     context = {**job["context"], "spec_hash": state["spec_hash"]}
     for row in reversed(state["agent_runs"]):
-        if (row["node"] != stage or row["role"] != role or row["status"] != "completed"
+        if row["node"] != stage or row["role"] != role:
+            continue
+        if (row["status"] != "completed"
                 or row["id"] not in node["agent_ids"] or row.get("context") != context
                 or row.get("actor_id") != f"{state['id']}/{stage}/{role}"
                 or row.get("layer") != ("review" if stage == "design_review" else "team")):
-            continue
+            return None
         if "route_signature" in row:
             if row["route_signature"] != job["route_signature"] or row["instruction"] != job["instruction"]:
-                continue
+                return None
         # v1.3.0 stored only the pinned model. Accept its exact original
         # summary-only contract for WB05, never for code or release verification.
         elif not (stage == "design_review" and job["pinned"] and row["model"] == job["model"]
                   and row.get("instruction") == job["legacy_instruction"]):
-            continue
+            return None
         try:
             _validate_job(stage, role, row.get("output"))
         except ValueError:
-            continue
-        if row["output"]["summary"] == row["summary"]:
-            return row
+            return None
+        return row if row["output"]["summary"] == row["summary"] else None
     return None
 
 

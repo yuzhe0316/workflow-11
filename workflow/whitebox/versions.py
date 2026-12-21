@@ -1,5 +1,6 @@
 """Project releases have independent run journals. Switching the default never rewrites one."""
 import json
+from zipfile import BadZipFile
 
 from .browser_evidence import current_evidence
 
@@ -13,6 +14,25 @@ def install(store):
             run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
             project TEXT NOT NULL REFERENCES version_projects(project),
             serial INTEGER NOT NULL, parent TEXT, UNIQUE(project, serial))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS version_protection (
+            project TEXT PRIMARY KEY REFERENCES version_projects(project) ON DELETE CASCADE,
+            failed TEXT NOT NULL REFERENCES version_entries(run_id) ON DELETE CASCADE,
+            safe TEXT NOT NULL REFERENCES version_entries(run_id) ON DELETE CASCADE)""")
+        # The failed event and the shortcut change commit together. Never displace a
+        # newer branch or a manual selection made while the package was being checked.
+        db.execute("""CREATE TRIGGER IF NOT EXISTS protect_project_version AFTER INSERT ON events
+            WHEN json_extract(NEW.event,'$.type')='node.failed'
+             AND json_extract(NEW.event,'$.details.recovery_base.id') IS NOT NULL
+            BEGIN
+              INSERT OR REPLACE INTO version_protection(project,failed,safe)
+              SELECT p.project,NEW.run_id,v.run_id FROM version_projects p
+                JOIN version_entries v ON v.project=p.project JOIN runs r ON r.id=v.run_id
+                WHERE p.head=NEW.run_id AND v.run_id=json_extract(NEW.event,'$.details.recovery_base.id')
+                AND r.version=json_extract(NEW.event,'$.details.recovery_base.version')
+                AND json_extract(r.snapshot,'$.package.sha256')=json_extract(NEW.event,'$.details.recovery_base.sha256');
+              UPDATE version_projects SET head=json_extract(NEW.event,'$.details.recovery_base.id')
+                WHERE head=NEW.run_id AND changes()=1;
+            END""")
         # Only index metadata. Historical run journals, receipts and events stay unchanged.
         rows = db.execute("""SELECT r.id, json_extract(snapshot,'$.budget_parent'),
                   json_extract(snapshot,'$.source_id'), f.family
@@ -72,6 +92,43 @@ def index(store, run_id=None):
         return {r: dict(project=k, number=n, parent=b, head=h, parent_number=m) for r,k,n,b,h,m in rows}
 
 
+def recovery_base(engine, state):
+    """Follow only the selected parent chain and admit independently verifiable archives."""
+    from . import experience
+    if not state.get("budget_parent"):
+        return None
+    entries = index(engine.store)
+    here = entries.get(state["id"])
+    if not here or here["head"] != state["id"]:
+        return None
+    key, seen = here["parent"], {state["id"]}
+    while key and key not in seen:
+        seen.add(key)
+        entry = entries.get(key)
+        if not entry or entry["project"] != here["project"]:
+            break
+        try:
+            prior = engine.store.get(key)
+            if (prior and compatible(prior, state) and _delivery(prior) == "verified"
+                    and experience.eligible(prior, engine.root)):
+                return dict(id=key, version=prior["version"], sha256=prior["package"]["sha256"])
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError, BadZipFile, EOFError, RuntimeError):
+            pass  # A damaged candidate cannot supersede the failed branch.
+        key = entry["parent"]
+    return None
+
+
+def protection(store, run_id):
+    with store._connection() as db:
+        row = db.execute("""SELECT f.run_id,f.serial,b.run_id,b.serial FROM version_protection a
+            JOIN version_projects p ON p.project=a.project AND p.head=a.safe
+            JOIN version_entries f ON f.run_id=a.failed
+            JOIN version_entries b ON b.run_id=a.safe
+            WHERE a.failed=? OR a.safe=?""", (run_id,run_id)).fetchone()
+    if row:
+        return dict(failed=row[0], failed_number=row[1], safe=row[2], safe_number=row[3])
+
+
 def _delivery(state):
     if state["status"] != "completed" or not (state.get("package") or {}).get("verified"):
         return None
@@ -109,6 +166,19 @@ def compatible(old, new):
         for k in ("kind","domain","data"))
 
 
+def _commitments(state):
+    proposal = state.get("architecture") or {}
+    mapping = {r["expectation"]: sorted(r.get("contracts", []))
+               for r in (state.get("spec") or {}).get("mapping", [])
+               if isinstance(r, dict) and isinstance(r.get("expectation"), str)}
+    result = {}
+    for key, label in (("roles", "使用角色"), ("operations", "业务动作"), ("acceptance", "验收预期")):
+        for text in proposal.get(key) or []:
+            if isinstance(text, str):
+                result[label + " · " + text] = dict(contracts=mapping.get(text, []) if key == "acceptance" else [])
+    return result
+
+
 def _diff(old, new):
     # Keep the final registration for each file, including post-review repairs.
     def files(state):
@@ -124,7 +194,8 @@ def _diff(old, new):
     requirements = None
     if _done(new, "spec") and _done(old, "spec"):
         requirements = requirement_delta(old["spec"]["requirements"], new["spec"]["requirements"], same)
-    return dict(files=delta(files(old), files(new)) if _done(new, "coding") and _done(old, "coding") else None,
+    return dict(commitments=delta(_commitments(old), _commitments(new)),
+                files=delta(files(old), files(new)) if _done(new, "coding") and _done(old, "coding") else None,
                 requirements=requirements["changes"] if requirements else None,
                 matching=len(requirements["matching"]) if requirements else 0,
                 architecture_changed=not same)

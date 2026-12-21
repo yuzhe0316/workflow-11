@@ -12,8 +12,13 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--backend", type=Path, default=Path(__file__).resolve().parents[1])
 parser.add_argument("--web", action="store_true")
 parser.add_argument("--live-guides", action="store_true")
+parser.add_argument("--iterations", action="store_true", help="Exercise component changes across versions")
+parser.add_argument("--recovery", action="store_true", help="Inject failures and check recovery in an isolated project")
+parser.add_argument("--desktop", action="store_true", help="Inspect the disposable version chain in Electron")
 args = parser.parse_args()
 sys.path.insert(0, str(args.backend.resolve()))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_preview_session import check_preview
 
 from workflow import research
 from workflow.architecture import route
@@ -42,6 +47,12 @@ class Provider:
                           acceptance=["冲突写入只能一笔生效", "卖家交付后仅买家可确认收货"],
                           catalog=dict(title="附近市集", categories=["数码","书籍"],
                                        items=[["耳机","数码","九成新",1000],["画册","书籍","内页无涂写",500]]))
+        if "图书台账" in msg and kind != "static_web":
+            design.update(domain="registry", roles=["管理员","读者"], operations=["查看","新增","编辑","删除"],
+                          acceptance=["只读身份不能修改", "修改后重新统计"],
+                          catalog=dict(title="馆藏", categories=["文学","历史"], statuses=["可借","整理中"],
+                                       unit="图书", name_label="书名", value_label="数量", value_unit="册",
+                                       items=[["散文集","文学","可借",2],["地方志","历史","整理中",3]]))
         self.proposal = design
         return dict(model="fixture", data=dict(intent="build", title=msg, brief=msg, answer="开始", architecture=design))
 
@@ -68,7 +79,8 @@ def verify():
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
         engine = WhiteboxEngine(RunStore(work/"runs.db"), provider=lambda:provider)
-        for domain, noun in [("reservation", "会议室预约"), ("marketplace", "二手物品下单"), ("exchange", "二手交易平台")]:
+        for domain, noun in [("registry", "图书台账"), ("reservation", "会议室预约"),
+                             ("marketplace", "二手物品下单"), ("exchange", "二手交易平台")]:
             for variant, suffix in [("custom", "静态原型"), ("rest", "只要接口"), ("resource", "前后端分离")]:
                 item = converse(engine, dict(message="做一个"+noun+suffix, offset=0))["run"]
                 assert item["variant"] == variant
@@ -102,6 +114,7 @@ def verify():
                 assert {r["source_id"] for r in done["spec"]["reference_links"]} == set(done["spec"]["decisions"])
                 assert all('reference_ids' in task for task in done["work_plan"])
                 payload, _ = engine.package_bytes(item["id"])
+                check_preview(engine, done)
                 with ZipFile(io.BytesIO(payload)) as z:
                     assert ("solution/frontend/index.html" in z.namelist()) == (variant=="resource")
                     assert "artifacts/research.json" in z.namelist()
@@ -139,7 +152,15 @@ def design_for_test():
 
 
 if __name__ == "__main__":
-    if args.live_guides:
+    if args.recovery:
+        from check_recovery import verify_recovery
+        with patch.object(research, "_fetch", side_effect=fixture):
+            verify_recovery(Provider, args.desktop)
+    elif args.iterations:
+        from check_iterations import check_iterations
+        with patch.object(research, "_fetch", side_effect=fixture):
+            check_iterations(Provider, args.web, args.desktop)
+    elif args.live_guides:
         verify()
     else:
         with patch.object(research, "_fetch", side_effect=fixture):

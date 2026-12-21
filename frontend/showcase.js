@@ -1,139 +1,319 @@
-// This read-only narrative is intentionally separate from projects and the model dispatcher.
-const nodes=['intake','meeting','spec','planning','design_review','coding','api_test','e2e_test','review','delivery'];
-const seats={product:'产品',architect:'架构',challenger:'质疑',pm:'任务拆解',scheduler:'排期',estimator:'估算',
-  test_lead:'测试规划',risk_manager:'风险评估',reviewer:'设计审查',markup:'页面结构',style:'视觉样式',logic:'交互逻辑',technology:'技术',security:'安全'};
-const chapters=[
-  ['从一句话开始','我想做一个二手交易平台'],
-  ['为什么选择全栈应用？','多角色讨论了库存和订单如何衔接。下面是实跑时查阅的三份资料和产品决策。'],
-  ['先约定什么算通过','四条验收标准贯穿任务分工、编码和最终复验。'],
-  ['把交易拆成七项任务','先确定商品和订单的状态变化，再让界面和测试分别接入。'],
-  ['提前排查交易风险','如果两个人同时买一件商品，谁能成功？如果买家提前确认收货，服务端会怎么处理？'],
-  ['把页面、服务与数据库接起来','合流用本地组件装配工程，模型参与设计与复核。第一次验证暴露连接问题，开发者调整组件后，只让后端角色重新核对。'],
-  ['两个人同时下单，只有一人成功','在本机运行后端测试，覆盖并发抢购、越权、事务回滚和重启。这里展示最终通过的测试记录。'],
-  ['让三个身份操作同一笔订单','通过 Edge 实测买家、卖家和第三人的页面行为。只有六次合法操作写入审计记录。'],
-  ['审查意见也需要证据','审查角色把扩写中的手机浏览当成必验项。开发者核对原始范围后，补充桌面端实测证据，交由相关角色复核。'],
-  ['解压之后，再跑一遍','原项目完成十个节点。解压后复验了服务、浏览器交互和审计记录。可打开市集，现场完成一笔模拟交易。']
-];
+// Render the same project records in the workspace and the downloadable handoff.
+const array=value=>Array.isArray(value)?value:[];
+const present=value=>typeof value==='string'&&value.trim();
+const taskDeps=t=>array(t.depends_on);
 
-// Position the seven archived tasks in two rows. All edges come from their frozen dependencies.
-function taskGraph(tasks,e){
-  const points={T1:[5,8],B1:[342,8],B2:[679,8],T3:[679,139],T4:[679,250],T5:[342,194],T6:[5,194]};
-  const arrows=tasks.flatMap(t=>t.depends_on.map(from=>{
-    const [sx,sy]=points[from],[tx,ty]=points[t.id];
-    const line=sx===tx?`M${sx+248} ${sy+35}h38V${ty+35}H${tx+253}`:
-      sx<tx?`M${sx+248} ${sy+35}H${tx-5}`:`M${sx} ${sy+35}h-44V${ty+35}H${tx+253}`;
-    return `<path d="${line}" marker-end="url(#arrow)"/>`;
-  })).join('');
-  return `<svg class="case-graph" viewBox="0 0 980 330" role="img" aria-label="任务从商品发布到订单交接，回归测试和界面工作可并行完成，汇合后进行浏览器复验与归档">
-    <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5 0 7Z" fill="var(--secondary)"/></marker></defs>
-    <g stroke="var(--secondary)" stroke-width="1.6" fill="none">${arrows}</g>
-    ${tasks.map(t=>`<g transform="translate(${points[t.id].join(' ')})" class="${['T3','T4'].includes(t.id)?'parallel':''}"><rect width="248" height="70" rx="10"/>
-      <text x="16" y="25" font-size="14">${e(t.id)}${['T3','T4'].includes(t.id)?'　可并行':''}</text>
-      <text x="16" y="52" font-size="18" font-weight="600">${e(t.title)}</text></g>`).join('')}</svg>`;
-}
-const apiLabels={test_atomicity:'业务与审计同步回滚',test_buy:'下单与金额锁定',test_cancel:'取消后恢复可售',
-  test_catalog:'初始商品清单',test_confirm:'买家确认收货',test_handover:'卖家交付',test_origin_and_paths:'请求来源和接口路径',
-  test_parallel_buy:'并发下单防超卖',test_permissions:'操作权限',test_privacy:'订单隔离',test_publish:'发布商品',
-  test_restart:'重启后数据一致',test_validation:'非法输入拦截'};
-function page(d,i,e){
-  const rows=items=>'<div class="case-list">'+items.map(([a,b])=>`<div><b>${e(a)}</b><span>${e(b)}</span></div>`).join('')+'</div>';
-  const image='<img src="/exchange-preview.png" alt="闲置市集实跑界面，包含八件在售商品">';
-  const checks=list=>'<div class="case-checks">'+list.map(x=>'<span>✓　'+e(x)+'</span>').join('')+'</div>';
-  const content=[
-    ()=>`<div class="case-cover"><div><h1>“${chapters[0][1]}”</h1><p>从一句需求，到可以发布、购买和交付商品的闲置市集。</p>
-       ${rows([['本机 Codex',d.model+' · 中等推理'],['请求记录','需求对话 1 次，研发 '+d.requests+' 次'],['交付范围','桌面网页、Python 服务、SQLite']])}
-       <small>合流 1.6 实跑节选 · 含人工修正和补证。回放不会调用模型。</small></div>${image}</div>`,
-    ()=>'<p class="case-quote">'+e(d.reason)+'</p>'+rows([['WooCommerce 商品',d.decisions.listing],['WooCommerce 订单',d.decisions.restock],['W3C 表单',d.decisions.validation]]),
-    ()=>rows(d.requirements.map(r=>[r.id+'　'+r.title,r.acceptance]))+'<small>冻结规格摘要　'+e(d.spec.slice(0,16))+'</small>',
-    ()=>taskGraph(d.tasks,e),
-    ()=>rows(d.controls.map((x,k)=>['控制项 0'+(k+1),x])),
-    ()=>rows([['页面','index.html　·　style.css　·　app.js'],['交易服务','backend/server.py'],['回归测试','backend/checks.py'],['数据库标识','backend/instance.txt']]),
-    ()=>checks(d.api.map(id=>(apiLabels[id]||'接口检查')+'　·　'+id)),
-    ()=>checks(d.browser),
-    ()=>rows([['产品范围','只核验桌面宽度下的交易流程。'],['工程证据','接口实测与浏览器复验均对应同一份源码。'],['尚未覆盖','真实身份认证、付款和物流。']]),
-    ()=>`<div class="case-cover"><div>${rows([['后端验证',d.api.length+' 项通过'],['浏览器操作',d.browser.length+' 项通过'],['审计对账',d.audit+' 笔有效写入']])}
-       <button type="button" data-shop class="case-primary">打开闲置市集 →</button>
-       <p><a href="/api/showcase/download" download="Heliu-Market-Demo.zip">下载演示源码与实跑摘要 ↓</a></p>
-       <small>提取版含原工程六个文件，另附启动脚本与摘要。<br>原封存包 SHA-256　${e(d.archive.slice(0,16))}…</small></div>${image}</div>`
-  ][i]();
-  const roles=d.roles.filter(r=>r.stage===nodes[i]);
-  return `<article><small class="case-kicker">WB${String(i+1).padStart(2,'0')}　/　${e(d.stages[i]?.title||'交付复验')}${d.stages[i]?.attempt>1?'　·　第 '+d.stages[i].attempt+' 次通过':''}</small>
-    ${i===0?'':`<h1>${chapters[i][0]}</h1><p>${chapters[i][1]}</p>`}
-    ${roles.length?'<div class="case-roles">'+roles.map(r=>'<b>'+e(seats[r.role]||r.role)+'　'+e(r.agent)+'</b>').join('')+'</div>':''}
-    ${content}</article>`;
+const actions={change:'修改',retain:'沿用',integrate:'联调',retest:'复验',update_tests:'更新测试'};
+const scopeLabel=t=>Object.hasOwn(actions,t.component_scope?.action)?actions[t.component_scope.action]:'';
+
+// Prefer the saved routing order, including conflicts between writers of the same file.
+// Older projects and partial plans may contain only dependencies.
+function taskGraph(tasks,e,router){
+  const known=new Set(tasks.map(t=>t.id)),done=new Set(),layers=[];
+  const fallback=()=>`<div class="plan-warning">依赖关系不完整或存在循环，请核对任务清单。</div>
+    <ul>${tasks.map(t=>`<li><b>${e(t.id)} · ${e(t.title)}</b><span>依赖 ${e(taskDeps(t).join('、')||'—')}</span></li>`).join('')}</ul>`;
+  if(known.size!==tasks.length||tasks.some(t=>!t.id||!Array.isArray(t.depends_on)))return fallback();
+  const waves=array(router?.waves);
+  const recorded=waves.length>0&&!array(router.reused).length;
+  const byId=new Map(tasks.map(t=>[t.id,t]));
+  while(done.size<tasks.length){
+    const ready=t=>t&&!done.has(t.id)&&taskDeps(t).every(id=>done.has(id));
+    const layer=recorded?array(waves[layers.length]).map(id=>byId.get(id)):tasks.filter(ready);
+    if(!layer.length||new Set(layer).size!==layer.length||!layer.every(ready))return fallback();
+    layers.push(layer);
+    for(const t of layer)done.add(t.id);
+  }
+  if(recorded&&waves.length!==layers.length)return fallback();
+  const parallel=recorded&&router.parallelism!==1;
+  const center=(i,count)=>100*(i+.5)/count;
+  const links=(prev,row)=>{
+    const lines=row.flatMap((t,i)=>taskDeps(t).map(dep=>{
+      const j=prev.findIndex(p=>p.id===dep);
+      if(j<0)return '';
+      const x=center(j,prev.length),y=center(i,row.length);
+      return `<path d="M${x} 0 C${x} 14 ${y} 8 ${y} 22" vector-effect="non-scaling-stroke"/>`;
+    }));
+    return `<svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true">${lines.join('')}</svg>`;
+  };
+  return `<div class="plan-flow" role="group" aria-label="${recorded?'按编排批次排列':'按任务依赖排列'}">
+    ${layers.map((layer,i)=>`${i?links(layers[i-1],layer):''}
+      <div class="plan-layer">${layer.map(t=>`<div class="plan-task">
+        <span>${e(t.id)}${layer.length>1?(parallel?' · 可并行':' · 同层'):''}${scopeLabel(t)?` <em data-action="${e(t.component_scope.action)}">${scopeLabel(t)}</em>`:''}</span>
+        <b>${e(t.title)}</b>${taskDeps(t).length?`<small>依赖 ${e(taskDeps(t).join('、'))}</small>`:''}
+      </div>`).join('')}</div>`).join('')}
+  </div>`;
 }
 
-export async function openShowcase(e){
-  if(document.querySelector('.case-view'))return;
+const apiLabels={
+  test_atomicity:'业务与审计同步回滚',test_origin_and_paths:'请求来源和接口路径',
+  test_permissions:'操作权限',test_restart:'重启后数据一致',test_validation:'非法输入拦截',
+  test_create:'新增记录',test_rule:'业务规则',test_duplicate:'重复提交',test_parallel:'并发处理',
+  test_owner:'记录归属',test_cancel:'取消操作',test_catalog:'初始清单',test_update:'修改记录',
+  test_delete:'删除记录',test_concurrent:'并发请求',test_summary:'汇总统计',
+  test_origin_role_and_file_boundary:'来源、角色与文件边界',test_validation_and_atomicity:'输入校验与事务原子性',
+  test_approve_and_audit:'审批与审计记录',test_reject_and_reason:'拒绝与原因',test_budget_race:'预算并发争用',
+  test_double_approval_race:'重复审批拦截',test_seed:'初始数据',test_reopen_database:'数据库重开'
+};
+const exchangeLabels={...apiLabels,test_buy:'下单与金额锁定',test_cancel:'取消后恢复可售',
+  test_catalog:'初始商品清单',test_confirm:'买家确认收货',test_handover:'卖家交付',
+  test_parallel_buy:'并发下单防超卖',test_privacy:'订单隔离',test_publish:'发布商品'};
+
+export function canExportHandoffs(run){
+  return Boolean(run.status==='completed'&&!run.replay&&run.delivery_status==='verified'&&run.package?.verified===true
+    &&present(run.package.sha256)&&array(run.phases).length);
+}
+
+function reportFor(run){
+  if(canExportHandoffs(run)&&run.node_handoffs?.archive===run.package.sha256)return run.node_handoffs;
+}
+
+function checkSummary(report){
+  if(!report)return '';
+  if(report.passed===false)return '未通过';
+  const checks=array(report.checks);
+  return report.passed===true&&checks.length>0&&report.tests===checks.length&&checks.every(present)&&new Set(checks).size===checks.length
+    ?'全部通过':'请核对检查报告';
+}
+
+function nodeFacts(run,phase,files){
+  const {architecture:arch,meeting,package:pkg,test_summary:tests}=run;
+  const probe=run.variant==='rest'?'独立 API':'浏览器';
+  const rows=[];
+  const add=(name,value)=>{if(present(name)&&present(value))rows.push([name,value]);};
+  let tasks=[],report,label;
+  switch(phase.id){
+    case 'intake':
+      add('交付形态',array(arch?.templates).map(t=>t.name).filter(present).join(' · ')||arch?.kind||run.intake?.target);
+      add('选型理由',arch?.reason);
+      add('业务动作',array(arch?.operations).filter(present).join(' → '));
+      add('范围',run.intake?.scope);
+      break;
+    case 'meeting': {
+      add('业务流程',meeting?.workflow);
+      add('系统结构',meeting?.architecture);
+      for(const item of array(meeting?.proposals))add(item.label,item.summary);
+      const decisions=meeting?.reference_decisions||meeting?.decisions;
+      if(decisions&&!Array.isArray(decisions)){
+        for(const [key,item] of Object.entries(decisions)){
+          const title=array(run.research?.sources).find(r=>r.id===key)?.title||key;
+          const action=({adopt:'采纳',adapt:'调整',reject:'舍弃'})[item?.action];
+          add(title,typeof item==='string'?item:item?.reason&&[action,item.reason].filter(present).join(' · '));
+        }
+      }
+      break;
+    }
+    case 'spec':
+      for(const item of array(run.spec?.mapping)){
+        const ids=array(item.contracts).filter(present);
+        if(ids.length)add('预期 → '+ids.join('、'),item.expectation);
+      }
+      for(const r of array(run.spec?.requirements))add([r.id,r.title].filter(present).join(' · '),r.acceptance);
+      break;
+    case 'planning':
+      tasks=array(run.work_plan).filter(Boolean);
+      if(run.spec?.component_plan){
+        const plan=run.spec.component_plan;
+        add('本版计划',array(plan.changes).join(' · '));
+        add('编码分派',array(plan.roles).join('、')||'源码一致，跳过编码调用，重新验收');
+        add('复验范围',run.variant==='rest'?'接口与数据库、独立 HTTP、解压复验':'接口与数据库、浏览器交互、解压复验');
+      }
+      break;
+    case 'design_review':
+      array(run.design_review).forEach((x,i)=>add('约束 '+(i+1),x));
+      break;
+    case 'coding': {
+      const update=run.component_update;
+      const assembled=update?.status==='assembled'&&update.base===run.spec?.component_plan?.base;
+      if(assembled){
+        add('基准包 SHA-256',update.base?.slice(0,16));
+        add('已移除',array(update.removed).join('、'));
+      }else if(update?.status==='fresh')add('独立装配',update.reason);
+      for(const f of files)if(f.kind==='code'&&present(f.path)){
+        const name=f.path.replace(/^solution\//,'');
+        const action=assembled&&update.digests?.[name]===f.sha256?
+          array(update.retained).includes(name)?'沿用 · ':array(update.changed).includes(name)?'变更 · ':'':'';
+        add(name,action+(f.sha256?.slice(0,12)||f.title||''));
+      }
+      break;
+    }
+    case 'api_test':
+      if(run.variant==='custom'){
+        const checks=array(run.nodes?.find(n=>n.id===phase.id)?.checks);
+        for(const c of checks)if(c.key==='syntax'||c.key?.startsWith('dom_')){
+          add(c.label,[c.passed===true?'通过':c.passed===false?'未通过':'待核对',c.detail].filter(present).join(' · '));
+        }
+      }else{
+        report=tests?.api;
+        label='接口与数据库';
+      }
+      break;
+    case 'e2e_test':
+      if(run.variant==='custom'){
+        array(run.cases).forEach((cases,i)=>add(i?'异常边界':'主流程',array(cases).filter(present).join(' / ')));
+        if(run.browser_plan)add('浏览器计划',array(run.browser_plan.probes).length+' 条用例，清单不代表实测通过');
+      }else{
+        report=tests?.e2e;
+        label=probe;
+        const amounts=report?.amounts_cents;
+        if(amounts&&[amounts.before,amounts.after,amounts.claim].every(Number.isSafeInteger)){
+          const yuan=cents=>'¥'+(cents/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+          add('审批对账',`支出 ${yuan(amounts.before)} → ${yuan(amounts.after)}，申请 ${yuan(amounts.claim)}`);
+        }
+      }
+      break;
+    case 'review':
+      add('审查结论',run.review?.summary);
+      add('源码摘要',tests?.api?.source_hash?.slice(0,16));
+      if(run.defects?.length)add('缺陷核销',array(run.defects).filter(d=>d.status==='closed').length+' / '+run.defects.length+' 条已关闭');
+      break;
+    case 'release':
+      if(pkg?.verified===true){
+        for(const [name,r] of [['解压后端检查',pkg.cold_start],['解压'+probe+'检查',pkg.cold_probe]]){
+          if(r)add(name,(Number.isInteger(r.tests)?r.tests+' 项 · ':'')+checkSummary(r));
+        }
+        if(run.variant==='custom')add('浏览器实测',run.delivery_status==='verified'
+          ?run.browser_evidence?.summary:run.browser_evidence?.status==='passed'?'证据待复核':run.browser_evidence?.summary||'待独立验收');
+        add('ZIP 摘要',pkg.sha256?.slice(0,12));
+      }
+      break;
+  }
+  if(report&&Number.isInteger(report.audit_entries))add('审计记录',report.audit_entries+' 笔');
+  if(!rows.length&&!report&&!tasks.length)add('节点记录',phase.summary);
+  return {rows,tasks,report,label};
+}
+
+function testResult(run,report,label,e){
+  if(!report)return '';
+  const summary=checkSummary(report);
+  const labels=run.architecture?.domain==='exchange'?exchangeLabels:apiLabels;
+  const count=Number.isInteger(report.tests)?report.tests+' 项 ':'';
+  return `<div class="node-count"><b>${count}${label}检查</b><span>${summary}</span></div>
+    <div class="node-checks">${array(report.checks).filter(present).map(key=>`<span title="${e(key)}">
+      ${summary==='全部通过'?'<i>✓</i>':''}${e(Object.hasOwn(labels,key)?labels[key]:key)}</span>`).join('')}</div>`;
+}
+
+function release(run,content,e){
+  if(!canExportHandoffs(run))return content;
+  const shot=run.market_available===true;
+  const title=run.preview_app?.title;
+  const opener=present(title)?'打开「'+title+'」':'';
+  return `<div class="node-release">${shot?'<button class="market-shot" data-open-market aria-label="打开已交付的闲置市集"><img src="/exchange-preview.png" alt="闲置市集商品页"></button>':''}
+    <div>${content}<div class="market-actions">${opener?`<button class="button button-small" data-open-market>${e(opener)} ↗</button>`:''}
+      <a class="button button-secondary button-small" download href="/api/runs/${encodeURIComponent(run.id)}/package">下载原包</a>
+    </div></div></div>`;
+}
+
+export function nodeResult(run,active,files,e){
+  if(active.status!=='completed'||run.replay||run.delivery_status==='invalid')return '';
+  const extra=reportFor(run);
+  const note=extra?.nodes?.[active.code];
+  const {rows,tasks,report,label}=nodeFacts(run,active,array(files));
+  let html=testResult(run,report,label,e);
+  if(rows.length)html+='<ul>'+rows.map(([name,value])=>`<li><b>${e(name)}</b><span>${e(value)}</span></li>`).join('')+'</ul>';
+  if(tasks.length)html+=taskGraph(tasks,e,run.orchestration?.router);
+  if(active.id==='release')html=release(run,html,e);
+  if(!html&&!note)return '';
+  const next=array(run.phases).filter(p=>array(p.depends_on).includes(active.id)).map(p=>p.label).filter(present);
+  return `<div class="node-result" data-result="${e(active.code)}">
+    ${note?`<div class="handoff-title">Codex · 交付后复核　${e(extra.model)}</div><p>${e(note.outcome)}</p>`:''}
+    ${html}
+    ${note?`<p class="node-tip"><b>${active.id==='release'?'操作建议':'交接要点'}</b>　${e(note.handoff)}</p>`:
+      next.length?`<p class="node-tip"><b>下游节点</b>　${e(next.join('、'))}</p>`:''}
+  </div>`;
+}
+
+// Keep untrusted summaries as literal text, never as Markdown links or HTML.
+const literal=value=>String(value??'').replace(/[\r\n]+/g,' ').replace(/[\\`*_<>[\]#!|~]/g,'\\$&');
+
+export function handoffMarkdown(run){
+  if(!canExportHandoffs(run))return '';
+  const extra=reportFor(run);
+  const lines=['# '+literal(run.title)+' · 研发节点成果','',
+    '封存包 SHA-256　'+literal(run.package.sha256),''];
+  if(extra)lines.push('本地 Codex '+literal(extra.model)+' 于 '+literal(extra.finished)+' 完成交付后复核。补充说明来自一次批量请求，验收以原始记录为准。','');
+  for(const n of run.phases){
+    const files=array(run.artifacts).filter(f=>f.node===n.id);
+    const {rows,tasks,report,label}=nodeFacts(run,n,files);
+    lines.push('## '+literal(n.code)+'　'+literal(n.label),'');
+    if(n.summary)lines.push(literal(n.summary),'');
+    if(Number.isInteger(n.attempt))lines.push('执行记录　'+n.attempt+' 次尝试','');
+    for(const [key,value] of rows)if(value!==n.summary)lines.push('- '+literal(key)+'　'+literal(value));
+    for(const t of tasks){
+      lines.push('- '+literal(t.id)+'　'+literal(t.title)+'　依赖 '+literal(taskDeps(t).join('、')||'—')
+        +(scopeLabel(t)?'　'+scopeLabel(t):'')+(t.component_action?'　'+literal(t.component_action):''));
+    }
+    if(report){
+      lines.push('',label+'检查　'+checkSummary(report),'');
+      for(const k of array(report.checks).filter(present))lines.push('- '+literal(k));
+    }
+    if(files.length){
+      lines.push('','节点产物','');
+      for(const f of files)lines.push('- '+literal(f.path)+(f.sha256?'　'+literal(f.sha256):''));
+    }
+    const item=extra?.nodes?.[n.code];
+    if(item)lines.push('','Codex 交付后复核　'+literal(item.outcome),'',literal(item.handoff));
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+export function exportHandoffs(run){
+  const text=handoffMarkdown(run);
+  if(!text)return;
+  const file=document.createElement('a');
+  file.href=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}));
+  file.download=run.title+'-节点成果.md';
+  file.click();setTimeout(()=>URL.revokeObjectURL(file.href),3000);
+}
+
+export async function openMarket(run){
+  if(!run?.preview_app||!canExportHandoffs(run)||document.querySelector('.case-view'))return;
+  const {title,domain}=run.preview_app;
+  const hint={
+    exchange:'切换买卖双方，依次体验下单、交付和确认收货。',
+    reservation:'选择时段预约，再切换身份核对时段占用。',
+    marketplace:'下单后切换身份，核对库存和订单归属。',
+    finance:'以教师身份提交报销，再切换至财务审批并核对预算。',
+    registry:'以管理员身份维护记录，再切换为只读身份核对变更。'
+  }[domain];
   const box=document.createElement('dialog');
-  box.className='case-view';
-  box.setAttribute('aria-label','二手交易平台实跑回放');
-  box.innerHTML=`<header><b>合流　/　闲置市集</b><small>历史实跑回放</small><button data-shop>体验交付物 ↗</button><button data-exit>退出演示 ×</button></header>
-    <section><nav aria-label="实跑节点"></nav><main>正在读取实跑记录…</main></section>
-    <footer><button data-prev>← 上一步</button><span></span><button data-auto>自动播放</button><button data-next class="case-primary">下一步 →</button></footer>`;
+  box.className='case-view market-open';
+  box.setAttribute('aria-label',title);
+  box.innerHTML=`<header><b></b><small>交付物预览 · 独立临时数据库</small><button data-exit>返回协作台 ×</button></header>
+    <section><main><div class="case-help"><span></span><button data-reset>重置预览</button></div>
+    <div class="market-host" role="region" aria-label="项目预览"></div></main></section>`;
+  box.querySelector('header b').textContent=title;
+  box.querySelector('.case-help span').textContent=(hint||'')+'关闭或重置将清空预览数据。';
   document.body.append(box);
   box.showModal();
-  const q=s=>box.querySelector(s);
-  let i=0,d,timer,shop=false,starting=false;
-  function pause(){
-    clearTimeout(timer);timer=null;
-    q('[data-auto]').textContent='自动播放';
-  }
-  function show(n){
-    if(!d||starting)return;
-    clearTimeout(timer);
-    i=Math.max(0,Math.min(9,n));shop=false;
-    box.classList.remove('market-open');
-    q('header small').textContent='历史实跑回放';
-    q('header [data-shop]').textContent='体验交付物 ↗';
-    q('nav').innerHTML=chapters.map((c,k)=>`<button data-index="${k}" ${k===i?'aria-current="step"':''}><small>${String(k+1).padStart(2,'0')}</small>${e(d.stages[k]?.title||'交付复验')}</button>`).join('');
-    q('nav [aria-current]').scrollIntoView({block:'nearest'});
-    q('main').innerHTML=page(d,i,e);q('main').scrollTop=0;
-    q('footer span').textContent=(i+1)+' / 10　·　← → 切换节点';
-    q('[data-prev]').disabled=i===0;
-    q('[data-next]').textContent=i===9?'体验交付物 →':'下一步 →';
-    if(i===9)pause();
-    else if(timer)timer=setTimeout(()=>show(i+1),11000);
-  }
-  async function enter(){
-    if(starting||!d)return;
-    pause();starting=true;
-    try{
-      const res=await fetch('/api/showcase/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-      if(!res.ok)throw Error();
-      if(!box.open)return;
-      shop=true;box.classList.add('market-open');
-      q('header small').textContent='现场体验 · 独立临时数据库';
-      q('header [data-shop]').textContent='返回回放';
-      q('main').innerHTML=`<div class="case-help">用 Bob 下单，换 Alice 在「我的订单」交付，再换 Bob 收货。重新进入会清空演示交易。<button data-reset>重置市集</button></div>
-        <iframe title="闲置市集交互演示" src="/market/index.html"></iframe>`;
-    }catch{q('header small').textContent='市集未能启动，请重试';}
-    finally{starting=false;}
-  }
-  box.addEventListener('close',()=>{pause();box.remove();},{once:true});
-  box.addEventListener('keydown',evt=>{
-    if(shop||!d||!['ArrowLeft','ArrowRight'].includes(evt.key))return;
-    evt.preventDefault();pause();show(i+(evt.key==='ArrowLeft'?-1:1));
-  });
-  box.onclick=evt=>{
-    const btn=evt.target.closest('button');if(!btn)return;
-    if(btn.hasAttribute('data-exit')){box.close();return;}
-    if(!d||starting)return;
-    if(btn.hasAttribute('data-auto')){
-      if(timer)pause();
-      else{if(i===9)show(0);btn.textContent='暂停播放';timer=setTimeout(()=>show(i+1),11000);}
-      return;
-    }
-    pause();
-    if(btn.hasAttribute('data-reset'))return enter();
-    if(btn.hasAttribute('data-shop'))return shop?show(i):enter();
-    if(btn.hasAttribute('data-next'))return i===9?enter():show(i+1);
-    if(btn.hasAttribute('data-prev'))return show(i-1);
-    if(btn.dataset.index)show(Number(btn.dataset.index));
+  const reset=box.querySelector('[data-reset]'),host=box.querySelector('.market-host');
+  const post=(path,data)=>fetch('/api/showcase/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  let session;
+  const release=()=>{
+    if(session)post(session+'/close',{}).catch(()=>{});
+    session=null;
   };
-  try{
-    const r=await fetch('/api/showcase/story');
-    if(!r.ok)throw Error();
-    d=await r.json();if(box.open)show(0);
-  }catch{q('main').textContent='无法核对实跑记录与演示源码，请使用完整的合流安装包。';}
+  box.addEventListener('close',()=>{box.remove();release();},{once:true});
+  box.querySelector('[data-exit]').onclick=()=>box.close();
+  reset.onclick=async()=>{
+    reset.disabled=true;
+    host.textContent='正在核对交付包…';
+    release();
+    try{
+      const res=await post('reset',{run:run.id,sha256:run.package.sha256});
+      const result=await res.json();
+      if(!res.ok||!/^[0-9a-f]{32}$/.test(result.session)){
+        host.textContent=result.error?.message||result.error||'无法核验交付物。';
+        return;
+      }
+      session=result.session;
+      if(!box.open){release();return;}
+      const frame=document.createElement('iframe');
+      frame.title=title;
+      frame.src='/market/'+session+'/index.html';
+      host.replaceChildren(frame);
+    }catch{host.textContent='无法打开对应交付物，请核对原项目和封存文件。';}
+    finally{reset.disabled=false;}
+  };
+  await reset.onclick();
 }

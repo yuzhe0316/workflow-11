@@ -740,14 +740,16 @@ function staticResult(a,passed){
 export function teamPage(run,chosen,checkpointHtml="",live={}){
   const phases=run.phases,agents=run.agent_runs||[],artifacts=run.artifacts||[];
   const current=phases.find(p=>p.code===run.node)||phases.find(p=>p.status!=='completed');
-  const active=phases.find(p=>p.id===chosen)||(run.status!=='completed'&&current)||phases.find(p=>p.id==='planning')||phases[0];
+  const active=phases.find(p=>p.id===chosen)||(run.status!=='completed'&&current)||
+    (run.delivery_status==='verified'&&!run.replay&&phases.find(p=>p.id==='release'))||phases.find(p=>p.id==='planning')||phases[0];
   const index=phases.indexOf(active),previous=phases[index-1],next=phases[index+1];
   const planning=active.id==='planning';
   const title=p=>['finance','rest','resource'].includes(run.variant)?p.label:run.variant==='custom'?({api_test:'静态检查',e2e_test:'交互验收'}[p.id]||phaseTitles[p.id]||p.label):phaseTitles[p.id]||p.label;
   const records=agents.filter(a=>a.node===active.id);
   const seats=planning?records.filter(a=>planRoles.includes(a.role)):records;
   const operations=seats.length?seats:records;
-  const resumable=run.variant==='custom'&&['planning','design_review','coding'].includes(active.id);
+  const resumable=(run.variant==='custom'&&['planning','design_review','coding'].includes(active.id))||
+    (['resource','rest','finance'].includes(run.variant)&&['meeting','planning','design_review','coding','review'].includes(active.id));
   const checking=run.variant==='custom'&&active.id==='api_test';
   const grouped=resumable||checking;
   const node=run.nodes?.find(n=>n.id===active.id);
@@ -764,12 +766,19 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
   const actorCount=new Set(visible.map(a=>a.actor_id||a.id)).size;
   const failed=active.status==='failed';
   const advice=live.diagnosis?.(run,active);
+  const retry=node?.redispatch?.attempt===active.attempt?node?.redispatch:null;
+  const progress=failed&&run.retry_progress?.node===active.id?run.retry_progress:null;
+  const roleList=roles=>esc(roles.map(role=>actorName(visible.find(a=>a.role===role)||{role})).join('、'));
+  const safe=failed&&!run.replay&&run.version_protection?.failed===run.id?run.version_protection:null;
   const reasons=failed?[...new Set(visible.filter(a=>a.status==='failed'||(checking&&a.output?.issue))
     .map(a=>a.output?.issue||failedReply(a)))]:[];
   const problem=(checking&&node?.error)||reasons.join(' · ')||node?.error||run.error||'本次执行未完成';
   const requests=new Map((!run.replay&&run.budget?.active_requests||[]).map(j=>[j.agent_id,j]));
   const coordination=planning&&seats.length?records.filter(a=>!planRoles.includes(a.role)):[];
   const files=artifacts.filter(a=>a.node===active.id);
+  const outcome=live.nodeResult?.(run,active,files,esc)||'';
+  const events=(run.events||[]).filter(x=>x.stage===active.id||x.node===active.code||x.details?.node_id===active.id);
+  const activity=events.slice(-4).reverse().map(x=>`<button data-wb-open-node="${esc(active.id)}" data-wb-tab="logs" ${run.replay?'disabled':''}><i class="idle"></i>#${esc(x.seq)}<span>${esc(x.title)}</span></button>`).join('');
   const phaseBtn=(p,caption)=>`<button class="crew-next" data-team-phase="${esc(p.id)}">${caption}${esc(title(p))} ›</button>`;
   const open=(p,caption,tab='logs')=>run.replay?'':`<button class="crew-next" data-wb-open-node="${esc(p.id)}" data-wb-tab="${tab}">${caption} ↗</button>`;
   const steps=phases.map((p,i)=>`<button data-team-phase="${esc(p.id)}" class="${tone(p)}" ${p===active?'aria-current="step"':''} title="${esc(p.label)} · ${esc(label(p))}">
@@ -799,12 +808,13 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
   const hasPlan=!!run.work_plan?.length;
   const link=`<svg class="crew-junction" viewBox="0 0 100 300" preserveAspectRatio="none" aria-hidden="true">
     <path d="M0 150H100M0 150C70 150 30 50 100 50M0 150C70 150 30 250 100 250"/></svg>`;
-  const split=planning&&seats.length>0&&visible.length===3&&actorCount===3;
+  const split=!outcome&&planning&&seats.length>0&&visible.length===3&&actorCount===3;
   return `<section id="team" aria-label="多智能体协作台"><div class="crew wrap" data-enter>
     <header class="crew-head"><svg class="crew-waves" viewBox="0 0 660 154" preserveAspectRatio="none" aria-hidden="true">${wave}</svg>
       <div><div class="crew-kicker">${run.model?esc(run.model)+' · ':''}${run.service_id==='@codex'?'推理 '+effortLabel(run.reasoning)+' · '+accessLabel(run.permission)+' · ':''}${run.variant==='finance'&&!run.service_id?'校园财务模板':'多智能体协作台'} · ${phases.filter(p=>p.status==='completed').length}/${phases.length} 节点 <span class="${run.replay?'idle':tone(run)}">${esc(replay)}</span></div>
       <h1>${esc(run.title)}</h1><p>${esc(run.idea||run.spec?.summary||'')}</p></div>
       <div class="crew-actions"><button data-go="dag">${icon('graph')} 打开任务网络</button>
+        ${live.canExportHandoffs?.(run)?'<button data-export-handoffs>导出节点成果</button>':''}
         ${live.records?'<button data-team-records>方案与证据 ↓</button>':''}
         ${!run.replay&&!run.lineage?'<button data-fork>继续对话 ↗</button>':''}</div>
     </header>
@@ -824,7 +834,12 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
       ${chosen&&current&&!run.replay&&run.status!=='completed'?`<button type="button" data-team-phase="follow" class="follow-node">恢复跟随 · ${esc(title(current))} →</button>`:''}
       ${failed||advice?`<div class="crew-recovery" role="status"><strong>${esc(advice?.title||problem)}</strong>
         ${advice?`<span>${esc(advice.guidance)}</span>`:''}
+        ${progress?.occurrences>1?`<span>${roleList(progress.roles)} · 相同任务已失败 ${esc(progress.occurrences)} 次</span>`:''}
+        ${safe?`<span>项目默认打开 V${esc(safe.safe_number)}，当前版本及已用额度均保留。</span>`:''}
         ${failed&&advice&&problem!==advice.title?`<details data-fold="cause-${esc(active.id)}"><summary>原始原因</summary>${esc(problem)}</details>`:''}</div>`:''}
+      ${retry?`<div class="retry-scope"><b>第 ${esc(retry.attempt)} 次执行</b>
+        ${retry.retained.length?`<span>已复用　${roleList(retry.retained)}</span>`:''}
+        <span>${retry.dispatched.length?'重新派发　'+roleList(retry.dispatched):'无需重新派发'}</span></div>`:''}
       <div class="crew-grid ${split?'crew-split':''}">
         <div class="crew-in"><h3>${icon('doc')} ${previous?'上游输入':'初始需求'}</h3>
           <h4>${previous?esc(title(previous)):esc(run.title)}</h4>
@@ -832,7 +847,7 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
           ${planning&&run.spec?`<strong>${run.spec.requirements?.length||0} 条需求</strong>`:''}
           ${previous?phaseBtn(previous,'回看') : ''}</div>
         ${split?link:''}
-        <div class="crew-jobs">${visible.map(stream).join('')||empty}</div>
+        <div class="crew-jobs">${outcome}${outcome&&visible.length?`<details class="node-agents" data-fold="actors-${esc(active.id)}"><summary>查看原始 Agent 操作 · ${visible.length} 条</summary>${visible.map(stream).join('')}</details>`:visible.map(stream).join('')||(outcome?'':empty)}</div>
         ${split?link:''}
         <div class="crew-out"><h3>${icon('box')} 节点产出</h3>
           <h4>${planning&&hasPlan?run.work_plan.length+' 项任务':files.length+' 份产物'}</h4>
@@ -850,7 +865,7 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
       <section><header><h3>${icon('archive')} 节点产物 <small>${files.length}</small></h3>${open(active,'查看全部','artifacts')}</header>
         ${files.slice(0,4).map(f=>`<button data-peek-node="${esc(active.id)}" data-peek-file="${esc(f.id)}" ${run.replay?'disabled':''}>${icon('doc')} <span>${esc(f.title||f.filename)}</span><small>${esc(f.filename||f.kind)}</small></button>`).join('')||'<p>此节点还没有产物。</p>'}</section>
       <section><header><h3>${icon('time')} 最近操作</h3>${open(active,'查看日志')}</header>
-        ${(checking?visible:records).slice(-4).reverse().map(a=>`<button data-peek-node="${esc(active.id)}" data-peek-role="${esc(a.id)}" ${run.replay?'disabled':''}><i class="${result(a)?.tone||tone(a)}"></i>${esc(a.id)}<span>${esc(actorName(a))}</span><small>${esc(result(a)?.label||label(a))}　${a.duration_ms!=null?esc(a.duration_ms)+' ms':''}</small></button>`).join('')||'<p>等待节点执行。</p>'}</section>
+        ${(checking?visible:records).slice(-4).reverse().map(a=>`<button data-peek-node="${esc(active.id)}" data-peek-role="${esc(a.id)}" ${run.replay?'disabled':''}><i class="${result(a)?.tone||tone(a)}"></i>${esc(a.id)}<span>${esc(actorName(a))}</span><small>${esc(result(a)?.label||label(a))}　${a.duration_ms!=null?esc(a.duration_ms)+' ms':''}</small></button>`).join('')||activity||`<p>${active.status==='completed'?esc(active.summary||'已完成'):'等待节点执行。'}</p>`}</section>
     </div>
   </div></section>`;
 }

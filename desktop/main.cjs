@@ -10,7 +10,8 @@ const {createInterface} = require('node:readline');
 const home = path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'Heliu');
 const projects = path.join(home, 'Data');
 const profile = path.join(home, 'Profile');
-const appId = 'Heliu.Workbench';
+// Keep this in sync with install_desktop.ps1. The legacy ID was registered as Electron.
+const appId = 'cn.heliu.Workbench.Desktop';
 app.setName('合流');
 app.setAppUserModelId(appId);
 fs.mkdirSync(profile, {recursive:true});

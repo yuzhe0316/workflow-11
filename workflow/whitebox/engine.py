@@ -78,6 +78,12 @@ class WhiteboxEngine:
     def _append(self, state, event_type, title, details=None, **kwargs):
         if state.get("variant") in GENERATED and event_type not in ("agent.started", "artifact.created"):
             stability.refresh(self, state)
+            if event_type == "node.failed" and (state.get("pause") or {}).get("reason") in (
+                    "stalled", "review_dispute", "retry_limit") and not (
+                    state.get("review_hold") and not state["review_hold"]["escalated"]):
+                candidate = versions.recovery_base(self, state)
+                if candidate:
+                    details = dict(details or {}, recovery_base=candidate)
         return self.store.append(state, event_type, title, details, **kwargs)
 
     def recover_interrupted(self):
@@ -392,6 +398,7 @@ class WhiteboxEngine:
         state["progress"] = {"completed": completed, "total": len(node_list)}
         if at is None and state.get("variant") in GENERATED:
             state["lineage"] = versions.index(self.store, run_id).get(run_id)
+            state["version_protection"] = versions.protection(self.store, run_id)
             state["permission_expired"] = state.get("permission") == "full" and run_id not in self.full_access
             stability.refresh(self, state)
         if at is None and state.get("variant") in GENERATED and state.get("status") == "completed":
@@ -401,6 +408,9 @@ class WhiteboxEngine:
                 state.update(delivery_status="invalid", invalid_reason=str(error))
             if state.get("delivery_status") == "verified":
                 state["verified_memory"] = router.project_memory(state)
+                if (state.get("architecture") or {}).get("domain") == "exchange":
+                    from . import node_outputs
+                    state["node_handoffs"] = node_outputs.read(self, state)
         state["resolution"] = stability.resolution(state)
         state["digest"] = self._digest(state)
         state["events"] = self.store.events(run_id, through=state["version"])
@@ -501,7 +511,11 @@ class WhiteboxEngine:
             node = self._next_node(state)
             if node is None:
                 return self.get_run(run_id)
+            if state["variant"] in SPLIT and node["status"] == "failed" and node["id"] == "api_test":
+                # Use the same trusted component revision path for retry and run_all.
+                return self.command(run_id, "retry", state["version"])
             node.pop("reused_agent_ids", None)
+            node.pop("redispatch", None)
             node.update(
                 status="running",
                 attempt=int(node.get("attempt") or 0) + 1,
@@ -570,6 +584,8 @@ class WhiteboxEngine:
                     router.record_plan(state)
                 quality.seal(state, node, workspace, start)
                 state.pop("failure_signature", None)
+                state.pop("_failure_groups", None)
+                state.pop("retry_progress", None)
                 node.update(status="completed", finished_at=utcnow())
                 if not node.get("summary"):
                     node["summary"] = f"{node['title']}已完成。"
