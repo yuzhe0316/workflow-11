@@ -46,5 +46,16 @@ with TemporaryDirectory(prefix='heliu-preview-',ignore_cleanup_errors=True) as f
             target.parent.mkdir(exist_ok=True,parents=True)
             target.write_bytes((source/name).read_bytes())
         assert engine.get_run(rid)['node_handoffs']
+    if '--attachments' in sys.argv:
+        from zipfile import ZipFile
+        with ZipFile(Path(folder)/'requirements.docx','w') as doc:
+            doc.writestr('word/document.xml','''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body><w:p><w:r><w:t>订单验收要求</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>取消订单后恢复库存</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                </w:body></w:document>''')
     subprocess.run(['node','scripts/verify_showcase.cjs'],cwd=ROOT,check=True,
                    env=dict(os.environ,HELIU_TEST_MARKET_ROOT=folder, HELIU_TEST_FINANCE=finance))
+    if '--attachments' in sys.argv:
+        from workflow.chat_attachments import prepare
+        docs, images, labels = prepare(json.loads((Path(folder)/'sent.json').read_text('utf-8')), '@codex')
+        assert len(docs)==len(images)==1 and len(labels)==2

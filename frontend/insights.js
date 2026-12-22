@@ -738,6 +738,7 @@ function staticResult(a,passed){
   return {tone:'ok',label:'初检通过'};
 }
 export function teamPage(run,chosen,checkpointHtml="",live={}){
+  const scope=live.activity&&({all:'全部操作',issues:'异常记录',live:'进行中的操作',reused:'复用记录'})[live.activityFilter];
   const phases=run.phases,agents=run.agent_runs||[],artifacts=run.artifacts||[];
   const current=phases.find(p=>p.code===run.node)||phases.find(p=>p.status!=='completed');
   const active=phases.find(p=>p.id===chosen)||(run.status!=='completed'&&current)||
@@ -811,7 +812,7 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
   const split=!outcome&&planning&&seats.length>0&&visible.length===3&&actorCount===3;
   return `<section id="team" aria-label="多智能体协作台"><div class="crew wrap" data-enter>
     <header class="crew-head"><svg class="crew-waves" viewBox="0 0 660 154" preserveAspectRatio="none" aria-hidden="true">${wave}</svg>
-      <div><div class="crew-kicker">${run.model?esc(run.model)+' · ':''}${run.service_id==='@codex'?'推理 '+effortLabel(run.reasoning)+' · '+accessLabel(run.permission)+' · ':''}${run.variant==='finance'&&!run.service_id?'校园财务模板':'多智能体协作台'} · ${phases.filter(p=>p.status==='completed').length}/${phases.length} 节点 <span class="${run.replay?'idle':tone(run)}">${esc(replay)}</span></div>
+      <div><div class="crew-kicker">${run.model?esc(run.model)+' · ':''}${run.service_id==='@codex'?'推理 '+effortLabel(run.reasoning)+' · '+accessLabel(run.permission)+' · ':''}${run.variant==='finance'&&!run.service_id?'校园财务模板':'多智能体协作台'} <span class="${run.replay?'idle':tone(run)}">${esc(replay)}</span></div>
       <h1>${esc(run.title)}</h1><p>${esc(run.idea||run.spec?.summary||'')}</p></div>
       <div class="crew-actions"><button data-go="dag">${icon('graph')} 打开任务网络</button>
         ${live.canExportHandoffs?.(run)?'<button data-export-handoffs>导出节点成果</button>':''}
@@ -827,8 +828,15 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
       <button data-tool-view="mcp">${icon('box')}MCP 工具<span>发现与调用</span></button>
       <button data-tool-view="journal">${icon('doc')}项目档案<span>提问与证据</span></button>
     </nav>
+    <div class="phase-caption">${run.replay?'<strong>研发进度</strong>':`<div class="crew-modes" role="group" aria-label="协作视图">
+      <button data-crew-mode="results" aria-pressed="${!live.activity}">${icon('flow')}节点成果</button>
+      <button data-crew-mode="activity" aria-pressed="${!!live.activity}">${icon('people')}团队动态${requests.size?`<b>${requests.size}</b>`:''}</button>
+    </div>`}<span>${phases.filter(p=>p.status==='completed').length} / ${phases.length} 已完成</span>
+      <button type="button" data-step-scroll="-1" aria-label="向前查看节点">‹</button>
+      <button type="button" data-step-scroll="1" aria-label="向后查看节点">›</button></div>
     <nav class="crew-steps" aria-label="选择研发节点">${steps}</nav>
-    <section class="crew-stage"><header><div><span class="crew-code">${esc(active.code)}</span><h2>${esc(title(active))}</h2>
+    <section class="crew-stage">${scope?`<header><div><span class="crew-code">本版</span><h2>${scope}</h2></div>
+      <button class="crew-next" data-team-phase="${esc(active.id)}">返回 ${esc(active.code)} · ${esc(title(active))} →</button></header>`:`<header><div><span class="crew-code">${esc(active.code)}</span><h2>${esc(title(active))}</h2>
       <span class="crew-meta">${checking&&active.attempt?`第 ${esc(active.attempt)} 次检查 · ${esc(label(active))}`:operations.length?`${actorCount} 个 Agent · ${operations.length} 次操作`:planning?'计划分工 · 等待派发':esc(label(active))}</span></div>
       <div>${planning?'<button class="crew-next" data-tool-view="roles">配置分工 ↗</button>':''}${run.replay?'':`<button class="crew-next" data-tool-view="journal" data-question-node="${esc(active.id)}">节点提问 ↗</button>`}${open(active,'节点日志')}</div></header>
       ${chosen&&current&&!run.replay&&run.status!=='completed'?`<button type="button" data-team-phase="follow" class="follow-node">恢复跟随 · ${esc(title(current))} →</button>`:''}
@@ -839,8 +847,8 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
         ${failed&&advice&&problem!==advice.title?`<details data-fold="cause-${esc(active.id)}"><summary>原始原因</summary>${esc(problem)}</details>`:''}</div>`:''}
       ${retry?`<div class="retry-scope"><b>第 ${esc(retry.attempt)} 次执行</b>
         ${retry.retained.length?`<span>已复用　${roleList(retry.retained)}</span>`:''}
-        <span>${retry.dispatched.length?'重新派发　'+roleList(retry.dispatched):'无需重新派发'}</span></div>`:''}
-      <div class="crew-grid ${split?'crew-split':''}">
+        <span>${retry.dispatched.length?'重新派发　'+roleList(retry.dispatched):'无需重新派发'}</span></div>`:''}`}
+      ${live.activity?live.activity(active,{e:esc,icon,actorName,seatIcons,effortLabel,accessLabel,failedReply}):`<div class="crew-grid ${split?'crew-split':''}">
         <div class="crew-in"><h3>${icon('doc')} ${previous?'上游输入':'初始需求'}</h3>
           <h4>${previous?esc(title(previous)):esc(run.title)}</h4>
           <p>${esc(input||previous?.summary||'等待上游提交结果')}</p>
@@ -859,7 +867,7 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
         <div class="crew-jobs">${history.map(stream).join('')}</div></details>`:''}
       <footer>${coordination.map(a=>`<details data-fold="lead-${esc(a.id)}"><summary>统筹记录 · ${esc(a.id)}</summary><p>${esc(a.summary)}</p></details>`).join('')}
         ${files.length?open(active,esc(files.length)+' 份节点产物','artifacts'):''}
-        ${next?phaseBtn(next,'下一步 · '):'<button class="crew-next" data-go="delivery">交付中心 ›</button>'}</footer>
+        ${next?phaseBtn(next,'下一步 · '):'<button class="crew-next" data-go="delivery">交付中心 ›</button>'}</footer>`}
     </section>
     <div class="crew-evidence">
       <section><header><h3>${icon('archive')} 节点产物 <small>${files.length}</small></h3>${open(active,'查看全部','artifacts')}</header>

@@ -39,8 +39,9 @@ def resolution(state):
     return {"failed":"blocked","cancelled":"stopped"}.get(status, "active")
 
 
-def refresh(engine, state):
-    budget = state["budget"] = engine.ledger.summary(state["id"], state.get("request_limit", 50), state.get("limits"))
+def refresh(engine, state, *, receipts=None):
+    budget = state["budget"] = engine.ledger.summary(
+        state["id"], state.get("request_limit", 50), state.get("limits"), receipts=receipts)
     if budget.get("shared"):
         state.update(request_limit=budget["limit"], limits=budget["limits"])
     if state.get("status") == "completed" and state["variant"] == "custom":

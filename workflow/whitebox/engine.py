@@ -396,11 +396,12 @@ class WhiteboxEngine:
             state["node_label"] = node_list[-1]["title"] if node_list else "已完成"
         completed = sum(1 for node in node_list if node.get("status") == "completed")
         state["progress"] = {"completed": completed, "total": len(node_list)}
+        receipts = []
         if at is None and state.get("variant") in GENERATED:
             state["lineage"] = versions.index(self.store, run_id).get(run_id)
             state["version_protection"] = versions.protection(self.store, run_id)
             state["permission_expired"] = state.get("permission") == "full" and run_id not in self.full_access
-            stability.refresh(self, state)
+            stability.refresh(self, state, receipts=receipts)
         if at is None and state.get("variant") in GENERATED and state.get("status") == "completed":
             try:
                 self.package_bytes(run_id)
@@ -415,6 +416,8 @@ class WhiteboxEngine:
         state["digest"] = self._digest(state)
         state["events"] = self.store.events(run_id, through=state["version"])
         state["replay"] = at is not None
+        if at is None:
+            state["agent_receipts"] = receipts
         state["allowed_actions"] = [] if at is not None else self._allowed_actions(state)
         return {key: value for key, value in state.items() if not key.startswith("_")}
 

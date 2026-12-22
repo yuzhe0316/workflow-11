@@ -95,6 +95,12 @@ class Ledger:
                     WHERE a.run_id=OLD.id AND b.run_id!=OLD.id ORDER BY b.run_id LIMIT 1)
                     WHERE run_id=OLD.id; END""")
 
+            # Older databases already have preserve_project_usage. A transferred
+            # charge must never become a receipt for the surviving version's AG-01.
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS detach_transferred_request
+                AFTER UPDATE OF run_id ON model_requests WHEN OLD.run_id!=NEW.run_id
+                BEGIN UPDATE model_requests SET node_id='',role='',agent_id='' WHERE id=NEW.id; END""")
+
             conn.execute("""CREATE TRIGGER IF NOT EXISTS join_project_usage
                 AFTER INSERT ON runs WHEN json_extract(NEW.snapshot, '$.budget_parent') IS NOT NULL
                 BEGIN
@@ -222,12 +228,12 @@ class Ledger:
                              [(now, rid) for rid in pending])
             return len(pending)
 
-    def summary(self, run_id, limit, limits=None):
+    def summary(self, run_id, limit, limits=None, *, receipts=None):
         with self.store._connection() as conn:
-            return self._summary(conn, run_id, limit, _limits(limits))
+            return self._summary(conn, run_id, limit, _limits(limits), receipts=receipts)
 
     @staticmethod
-    def _summary(conn, run_id, limit, limits):
+    def _summary(conn, run_id, limit, limits, *, receipts=None):
         # Use the timestamps already persisted by earlier databases. Sum
         # individual request durations, never time spent awaiting human input.
         scope = Ledger._scope(conn, run_id)
@@ -235,8 +241,9 @@ class Ledger:
             limit, limits = scope[1], json.loads(scope[2])
         with _lock:
             rows = conn.execute(
-                "SELECT id,channel,state,tokens,estimated_cost_usd,started_at,finished_at,run_id,agent_id "
-                """FROM model_requests WHERE run_id=? OR run_id IN (SELECT run_id FROM request_families WHERE family=?)""",
+                "SELECT id,channel,state,tokens,estimated_cost_usd,started_at,finished_at,run_id,agent_id,node_id "
+                "FROM model_requests WHERE run_id=? OR run_id IN (SELECT run_id FROM request_families WHERE family=?)"
+                + (" ORDER BY started_at,rowid" if receipts is not None else ""),
                 (run_id, scope[0] if scope else None)
             ).fetchall()
             active = set(_active)
@@ -246,11 +253,15 @@ class Ledger:
         now = utcnow()
         # The family shares its budget. Agent IDs, however, restart at AG-01 in each version.
         active_requests = []
-        for rid, channel, state, total, cost, started, finished, owner, agent in rows:
+        for rid, channel, state, total, cost, started, finished, owner, agent, node in rows:
             if state == "started":
                 state = "in_flight" if rid in active else "pending"
-                if state == "in_flight" and owner == run_id:
+            if owner == run_id and agent and node:
+                if state == "in_flight":
                     active_requests.append(dict(agent_id=agent, channel=channel, started_at=started))
+                if receipts is not None:
+                    receipts.append(dict(agent_id=agent, node_id=node, channel=channel, state=state,
+                                         started_at=started, finished_at=finished, tokens=total))
             counts[channel] += 1
             counts[state] += 1
             if total is not None:

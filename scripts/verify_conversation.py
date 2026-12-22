@@ -39,6 +39,7 @@ def verify(folder):
     hub.action(dict(action="bind", id="review.technology", service=other["id"]))
 
     calls = []
+    reference = dict(name="验收.md", kind="text", text="参考段落" * 3000)
 
     def fixture(request, timeout):
         assert request.get_header("Authorization") == "Bearer " + key
@@ -48,6 +49,10 @@ def verify(folder):
         body = json.loads(request.data)
         calls.append(body["model"])
         context = json.loads(body["messages"][-1]["content"])
+        if context.get("message") == "先讨论":
+            assert context["references"] == [reference]
+        else:
+            assert "references" not in context and "参考段落" not in str(context)
         reply = dict(answer="建议先做首页", intent="reply")
         if context.get("message") == "制作":
             assert len(context["history"]) == 2
@@ -63,7 +68,11 @@ def verify(folder):
         rejected(lambda: ModelHub(hub.store, DemoProvider(), offline=True).for_run(service, "pro"))
         assert not calls
         request = dict(service_id=service,model="pro",message="先讨论")
-        first = converse(engine,request)
+        for invalid in ([dict(reference, name="../file")], [dict(reference,text="x"*12001)],
+                        [dict(reference,kind="image")], [reference]*7, [None], "bad"):
+            rejected(lambda: converse(engine, dict(request, attachments=invalid)))
+        assert not calls
+        first = converse(engine,dict(request, attachments=[reference]))
         chat_id = first["thread"]["id"]
         assert read_chat(store)["threads"][0]["id"] == chat_id and not engine.list_runs()
         rejected(lambda: converse(engine, dict(request,chat_id=chat_id,offset=0)))
@@ -76,6 +85,8 @@ def verify(folder):
         assert run["service_id"] == service and not read_chat(store)["threads"]
         saved = read_chat(store, project=run["id"])
         assert len(saved["rows"]) == 4 and key not in json.dumps(saved)
+        assert saved["rows"][0]["attachments"] == [{"name":"验收.md","kind":"text"}]
+        assert "参考段落" not in str(saved) and "参考段落" not in str(run)
         rejected(lambda: discard_chat(store,chat_id))
         assert hub.public()["default"] == "" and hub.public()["services"][0]["model"] == "flash"
         scoped = engine.run_provider(service,"pro")

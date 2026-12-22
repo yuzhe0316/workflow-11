@@ -1,4 +1,5 @@
 import {createShell, settingsViews, isSettings} from './shell.js';
+import {createDesk} from './desk.js';
 import {showVersions,versionBar,deliveryLabel} from './versions.js';
 import {teamPage, project, icon, renderChrome, studioPage, mountStudio, selectTask,
         seats, stanceLabels, verdictLabels, discussionRounds, requirementTrail, reportMarkdown} from './insights.js';
@@ -30,7 +31,8 @@ import {qualityPage, checkpoint} from './quality.js';
 import {verification} from './verification.js';
 import {monitor, elapsed, receiptChanged} from './monitor.js';
 import {diagnosis} from './diagnosis.js';
-import {nodeResult,openMarket,exportHandoffs,canExportHandoffs} from './showcase.js';
+import {nodeResult,openMarket,exportHandoffs,canExportHandoffs,reportFor} from './showcase.js';
+import {activityBoard,tickLanes} from './activity.js';
 import {fullWarning} from './composer.js';
 
 const views = {
@@ -97,6 +99,7 @@ const backgroundActions = new Set(['run_auto', 'run_guided', 'resume_automation'
 
 const root = document.querySelector('#main');
 window.setInterval(()=>{
+  if(!document.hidden)tickLanes(root);
   if (!document.hidden) for (const el of root.querySelectorAll('[data-request-start]'))
     el.textContent=elapsed(el.dataset.requestStart);
 },1000);
@@ -1561,6 +1564,9 @@ function render({questionNode,agentTask,agentDriver,openProvider,chooseDefault} 
   const run = state.replay?.run || state.run;
   root.classList.toggle('studio-main',state.view==='dag' && Boolean(run));
   root.classList.toggle('pref-main',isSettings(state.view));
+  const crew=state.view==='team'&&isWhitebox(run);
+  if(!crew||state.replay||state.activity?.run!==run.id)state.activity=null;
+  desk.beforeRender(crew);
   if(state.view==='home'||(!run&&!isSettings(state.view))){
     canvasKey='';
     shell.renderHome();
@@ -1595,7 +1601,9 @@ function render({questionNode,agentTask,agentDriver,openProvider,chooseDefault} 
   const historic = state.replay ? `<div class="historic-banner"><span>只读回放 · 事件 #${escape(state.replay.seq)} · 快照 v${escape(run.version)}</span><button class="button button-secondary button-small" data-exit-replay type="button">回到当前运行</button></div>` : '';
   const page = ({ quality: isWhitebox(run)?r=>qualityPage(r, state, escape):runOverview,
                   team: isWhitebox(run)?r=>teamPage(r,state.teamPhase?.run===r.id?state.teamPhase.node:null,checkpoint(r,state.busy,escape),
-                    {meter:monitor(r,state,escape),diagnosis,elapsed,nodeResult,canExportHandoffs,records:!!proof&&r.delivery_status!=='invalid'}):runOverview, dag: studioPage, workflow: runOverview, discussion: runDiscussion, trace: runTrace,
+                    {meter:monitor(r,state,escape),diagnosis,elapsed,nodeResult,canExportHandoffs,records:!!proof&&r.delivery_status!=='invalid',
+                     activityFilter:state.activity?.filter,
+                     activity:state.activity&&((active,helpers)=>activityBoard(r,active,state.activity.filter,reportFor(r),{...helpers,elapsed}))}):runOverview, dag: studioPage, workflow: runOverview, discussion: runDiscussion, trace: runTrace,
                   report: runReport, delivery: runDelivery })[state.view];
   const key = `${run.id}:${state.view}:${state.replay?.seq || 'live'}`;
   const foldKey = el => el.dataset.fold || el.querySelector(':scope > summary')?.textContent;
@@ -1609,12 +1617,12 @@ function render({questionNode,agentTask,agentDriver,openProvider,chooseDefault} 
   const tlZoomBefore = tlBefore?.querySelector('.tl-canvas')?.style.getPropertyValue('--tl-zoom') || '';
   const focused = key === canvasKey && root.contains(document.activeElement) ? document.activeElement : null;
   const attribute = focused?.getAttributeNames().find(a => a.startsWith('data-'));
-  const crew=state.view==='team'&&isWhitebox(run);
   const proof=['team','quality','workflow','delivery'].includes(state.view)?verification(run,state,escape):'';
   root.innerHTML=prefix+historic+(crew
     ? versionBar(run,state,escape)+(run.delivery_status==='invalid'?proof+page(run):page(run)+(proof?'<section id="team-records" tabindex="-1">'+proof+'</section>':''))
     : proof+(state.view==='dag'?'':runtimeStrip(run))+page(run));
   mountStudio(root,run,render);
+  if(crew) desk.mount(run,key);
   for (const el of root.querySelectorAll('details:not(.raw-record)')) if (saved.has(foldKey(el))) el.open = saved.get(foldKey(el));
   root.querySelectorAll(scrollers).forEach((el, index) => {
     if (scrollOffsets[index] !== undefined) el.scrollLeft = scrollOffsets[index];
@@ -1990,6 +1998,7 @@ document.querySelector('#studio-run').onclick=e=>{
   else switchView(state.run?.package?'delivery':'workflow');
 };
 document.getElementById('mobile-views').onchange=event=>{if(event.target.value)switchView(event.target.value);};
+const desk=createDesk(root,icon,escape);
 const shell=createShell({
   state,root,api,icon,escape,statusText,toast,date,renderSide,switchView,openFinder,showNewRun,
   manage:()=>document.getElementById('project-current').click(),
@@ -2169,6 +2178,11 @@ root.addEventListener('click', event => {
   const run = state.replay?.run || state.run;
   if(button.hasAttribute('data-open-market')){openMarket(run);return;}
   if(button.hasAttribute('data-export-handoffs')){exportHandoffs(run);return;}
+  if(button.dataset.crewMode||button.dataset.activityFilter){
+    state.activity=button.dataset.crewMode==='results'?null:{run:run.id,filter:button.dataset.activityFilter||'node'};
+    render();
+    return;
+  }
   if(button.dataset.protectedRun&&!state.busy&&!state.replay){
     selectRun(button.dataset.protectedRun);
     return;
@@ -2180,6 +2194,8 @@ root.addEventListener('click', event => {
     return;
   }
   if (button.dataset.teamPhase) {
+    if(button.hasAttribute('data-show-result'))state.activity=null;
+    else if(state.activity)state.activity.filter='node';
     state.teamPhase=button.dataset.teamPhase==='follow'?null:{run:run.id,node:button.dataset.teamPhase};
     if(state.view!=='team') switchView('team');
     else render();

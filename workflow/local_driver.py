@@ -156,7 +156,29 @@ def _project_files(payload):
     return files
 
 
-def _invoke(argv, content, timeout, *, native=None, model=None, reasoning="", permission="structured", files=None):
+def _screenshots(items):
+    # chat_attachments.prepare already checked the complete PNG structure for this turn.
+    from .chat_attachments import MAX_BINARY, decode
+    if not isinstance(items, list) or not 1 <= len(items) <= 2:
+        raise ProviderError("每轮可发送 1 至 2 张截图。")
+    images = []
+    remaining = MAX_BINARY
+    for item in items:
+        if not isinstance(item, dict) or item.get("mime") != "image/png":
+            raise ProviderError("请重新选择截图。")
+        try:
+            raw = decode(item.get("data"))
+        except ValueError as error:
+            raise ProviderError(str(error)) from None
+        remaining -= len(raw)
+        if remaining < 0 or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ProviderError("截图内容无效或合计超过 4 MB。")
+        images.append(raw)
+    return images
+
+
+def _invoke(argv, content, timeout, *, native=None, model=None, reasoning="", permission="structured",
+            files=None, images=None):
     # A preloaded input file avoids blocking on a command that never reads stdin.
     with tempfile.TemporaryDirectory(prefix="heliu-cli-") as folder, tempfile.TemporaryFile(dir=folder) as stdin:
         stdin.write(content)
@@ -170,6 +192,16 @@ def _invoke(argv, content, timeout, *, native=None, model=None, reasoning="", pe
         private = []
         if native:
             args, options = prepare(native, model, folder, reasoning=reasoning, permission=permission)
+            if images:
+                # The initial prompt is stdin. Put a flag after the variadic image list so
+                # the CLI cannot consume the final '-' as another image path.
+                paths = []
+                for i, raw in enumerate(images, 1):
+                    name = f"reference-{i}.png"
+                    Path(folder, name).write_bytes(raw)
+                    paths.append(name)
+                offset = args.index("exec") + 1
+                args[offset:offset] = ["--image", *paths]
             argv = [*argv, *args]
             env.update(options)
             private = [v.encode() for k, v in options.items() if k.endswith("_API_KEY")]
@@ -292,6 +324,11 @@ class LocalDriver:
             options = dict(self.codex)
             if not project or payload.get("node") not in ("coding", "review", "api_test"):
                 options["permission"] = "structured"
+        if "_image_inputs" in payload:
+            if self.codex is None or payload.get("kind") != "conversation":
+                raise ProviderError("截图仅支持在对话中明确选择原生 Codex 后发送。")
+            payload = dict(payload)
+            options["images"] = _screenshots(payload.pop("_image_inputs"))
         if options.get("permission") in ("project", "full"):
             options["files"] = _project_files(payload)
             instruction += ("\n当前目录是本次任务的临时工程，可在此读写代码并运行项目测试。"
@@ -305,7 +342,8 @@ class LocalDriver:
         if example:
             task["example"] = example
         content = (json.dumps(task, ensure_ascii=False, allow_nan=False) + "\n").encode()
-        limit = 2_097_152 if options and project else (128000 if project else MAX_INPUT_BYTES)
+        with_references = payload.get("kind") == "conversation" and (payload.get("references") or options.get("images"))
+        limit = 2_097_152 if options and project else 128000 if project else 196_608 if with_references else MAX_INPUT_BYTES
         if len(content) > limit:
             raise ProviderError("本机适配器输入过大，请缩短任务。")
         if not _SLOTS.acquire(timeout=3):
@@ -317,7 +355,7 @@ class LocalDriver:
                     validate_model(self.driver, model)
                 except ValueError as error:
                     raise ProviderError(str(error)) from None
-            timeout = 150 if project else self.timeout
+            timeout = 150 if project or with_references else self.timeout
             if options and project:
                 timeout = 300 if options["permission"] == "structured" else 900
             return _request_attempt("cli", lambda: self._dispatch(allowed["argv"], content, timeout, native, model, options))

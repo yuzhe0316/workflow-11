@@ -1,0 +1,68 @@
+.crew-modes,.activity-top,.activity-top>div,.activity-axis,.activity-name,.activity-system,.activity-receipt{
+  display:flex;align-items:center;gap:10px
+}
+.crew-modes{padding:3px;gap:2px;background:var(--inset);border-radius:9px;margin-right:5px}
+#team .phase-caption .crew-modes button{
+  display:inline-flex;align-items:center;gap:6px;width:auto;height:29px;padding:0 11px;border:0;
+  font:inherit;font-size:13px;background:transparent;color:var(--caption)
+}
+#team .phase-caption .crew-modes button:hover,.activity-row summary:hover,.activity-top button:hover{background:var(--hover)}
+#team .phase-caption .crew-modes button[aria-pressed=true]{
+  background:var(--shell-surface);box-shadow:0 1px 3px #1112;color:var(--heading);font-weight:600
+}
+.crew-modes svg,.activity-axis svg{width:15px;height:15px}
+.crew-modes [aria-pressed=true] svg,.activity-axis svg,.crew-modes b{color:var(--shell-accent)}
+.activity-board{font-size:13px;color:var(--body);line-height:1.5}
+.activity-top{justify-content:space-between;flex-wrap:wrap;padding:13px 0}
+.activity-top>div{gap:3px;flex-wrap:wrap}
+#team .activity-top button{padding:6px 10px;border-radius:7px;font-size:13px;color:var(--caption)}
+#team .activity-top button[aria-pressed=true]{color:var(--heading);font-weight:600;background:var(--inset)}
+.activity-top b{margin-left:6px;font:12px var(--font-mono);color:var(--caption)}
+.activity-board small,.activity-scope,.activity-axis,.activity-time,.activity-note,.activity-empty{font-size:12px;color:var(--caption)}
+.activity-axis,.activity-scope{padding:9px 12px;background:var(--inset);border-radius:6px;margin:0 0 4px;font-variant-numeric:tabular-nums}
+.activity-axis small{margin-left:auto}
+.activity-axis b,.activity-name strong,.activity-system strong,.activity-note strong{color:var(--heading)}
+.activity-axis span{border-left:1px solid var(--divider);padding-left:10px}
+.activity-row+.activity-row{border-top:1px solid var(--divider)}
+.activity-row summary{cursor:pointer;display:grid;grid-template-columns:minmax(196px,26%) 1fr 88px 84px 14px;align-items:center;gap:12px;padding:12px 9px;list-style:none;border-radius:6px}
+.activity-row summary::-webkit-details-marker{display:none}
+.activity-name,.activity-name>div,.activity-track{min-width:0}
+.activity-name svg,.activity-system svg{flex:none;padding:7px;width:32px;height:32px;border-radius:9px;color:var(--shell-accent);background:var(--focus-wash)}
+.activity-name strong,.activity-name small,.activity-track span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.activity-name strong{font-size:14px}
+.activity-name small{font-size:11px}
+.activity-track{color:var(--caption)}
+.activity-track.measured{position:relative;height:28px;overflow:hidden;border-right:1px solid var(--divider);background:linear-gradient(90deg,var(--divider) 1px,transparent 1px) 0 0/25% 100%}
+.activity-track i{position:absolute;top:9px;height:10px;min-width:2px;border-radius:3px;background:color-mix(in srgb,var(--shell-accent) 66%,var(--shell-surface))}
+.activity-track .unsure{background:var(--error-ink)}
+.activity-track .calling{background:var(--shell-accent)}
+.activity-time{text-align:right;font-variant-numeric:tabular-nums}
+.activity-state{justify-self:end;padding:3px 8px;font-size:12px;border-radius:6px;background:var(--inset);color:var(--caption)}
+.activity-state.done{background:var(--pass-wash);color:var(--pass-ink)}
+.activity-state.live,.activity-state.reuse{background:var(--focus-wash);color:var(--focus-ink)}
+.activity-state.warn{background:var(--error-wash);color:var(--error-ink)}
+.activity-chevron{color:var(--caption);text-align:center}
+.activity-row[open] .activity-chevron{transform:rotate(180deg)}
+.activity-body{padding:10px 16px;margin:0 10px 12px 50px;background:var(--inset);border-radius:8px;overflow-wrap:anywhere}
+.activity-body p,.activity-system p{margin:0 0 5px;line-height:1.7}
+.activity-receipt{color:var(--caption);font-size:12px;flex-wrap:wrap;gap:4px 22px;font-variant-numeric:tabular-nums}
+#team .activity-body button,#team .activity-handoff button{font-size:13px;color:var(--shell-accent);padding:0}
+#team .activity-body button{margin:8px 20px 0 0}
+#team .activity-body button:hover,#team .activity-handoff button:hover{text-decoration:underline}
+.activity-note{border-left:2px solid var(--divider);padding-left:12px;margin:14px 0;line-height:1.8;overflow-wrap:anywhere}
+.activity-note strong{margin-right:12px}
+.activity-system,.activity-empty{padding:20px 8px}
+.activity-system p{margin:4px 0 0;color:var(--caption)}
+#team .crew-stage .activity-handoff{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;border-top:1px solid var(--divider);padding-top:14px;margin-top:14px}
+.activity-handoff div{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.activity-handoff div span{font-size:12px;color:var(--caption)}
+@container team (max-width:780px){
+  .activity-row summary{grid-template-columns:172px 1fr 76px 76px 12px;gap:6px;padding-inline:0}
+  .activity-axis small{display:none}
+  .activity-body{margin-left:0}
+  #team .activity-top button{padding:5px 6px}
+}
+@media(max-width:1023px){
+  #team .phase-caption:has(.crew-modes){display:flex!important;align-items:center;gap:8px;margin-top:12px}
+  #team .phase-caption [data-step-scroll]{display:none}
+}

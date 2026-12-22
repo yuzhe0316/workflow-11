@@ -19,12 +19,22 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
   p.setDefaultTimeout(7500);
   const errors=[];
   p.on('pageerror',e=>errors.push(e.message));
-  p.on('request',r=>{if(r.method()==='POST'&&!new URL(r.url()).pathname.startsWith('/api/showcase/'))errors.push(r.url())});
+  const attachments=fs.existsSync(path.join(root,'requirements.docx'));
+  p.on('request',r=>{
+    const url=new URL(r.url()).pathname;
+    if(r.method()==='POST'&&!url.startsWith('/api/showcase/')&&url!=='/api/settings/preferences'&&
+       !(attachments&&['/api/chat/document','/api/chat'].includes(url)))errors.push(r.url());
+  });
   p.on('response',r=>{if(!r.ok())console.log('HTTP',new URL(r.url()).pathname,r.status())});
   const shot=async name=>{await p.waitForTimeout(350);await p.screenshot({path:'.taste-skill/'+name+'.png',scale:'css'})};
   const q=s=>p.locator(s).first();
   await q('#home-idea').waitFor();
   assert.equal(await p.locator('[data-showcase],#run-limit').count(),0);
+  if(attachments){
+    await require('./verify_attachments.cjs')(p,shot,root);
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if(process.env.HELIU_TEST_RECOVERY){
     await q('[data-recent="'+process.env.HELIU_TEST_RECOVERY+'"]').click();
     await q('[data-result=WB10]').waitFor();
@@ -36,6 +46,11 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
     assert.equal(await p.locator('.crew-jobs .crew-job:visible').count(),3);
     assert.equal(await p.locator('.crew-jobs .nt-state:visible').filter({hasText:'已复用'}).count(),2);
     await shot('recovery-stopped');
+    await q('[data-crew-mode=activity]').click();
+    await q('[data-activity-filter=reused]').click();
+    assert.equal(await p.locator('.activity-state.reuse').count(),2);
+    assert.equal(await p.locator('.activity-state.live').count(),0);
+    await q('[data-crew-mode=results]').click();
     await q('[data-protected-run]').click();
     await q('[data-result=WB10]').waitFor();
     assert.deepEqual(errors,[]);
@@ -115,6 +130,35 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
   await shot('new-general');
   await q('#pref-back').click();await q('[data-recent="wb-71b92bec79"]').click();
   await q('[data-result=WB10]').waitFor();
+  await checkDesk(p,shot);
+  await q('[data-crew-mode=activity]').click();
+  await q('.crew-steps [data-team-phase=planning]').click();
+  assert.equal(await p.locator('.activity-row').count(),3);
+  assert.equal(await p.locator('.activity-track i').count(),3);
+  assert.match(await q('.activity-top').innerText(),/本版 19 次请求.*复核 1 次/s);
+  await shot('activity-roles');
+  await q('.activity-row summary').click();
+  await q('.activity-row [data-peek-role]').click();
+  await q('.desk-reader select').waitFor();
+  await p.keyboard.press('Escape');
+  await q('[data-activity-filter=all]').click();
+  assert.equal(await p.locator('.activity-row').count(),19);
+  await q('[data-activity-filter=issues]').click();
+  assert.equal(await q('.crew-stage h2').innerText(),'异常记录');
+  assert.equal(await p.locator('.activity-state.done').count(),2);
+  await q('.activity-row summary').click();
+  await shot('activity-history');
+  await q('.activity-row [data-peek-role=AG-17]').click();
+  await q('.desk-reader select').waitFor();
+  assert.match(await q('.desk-reader select option:checked').innerText(),/AG-17/);
+  await p.keyboard.press('Escape');
+  await q('.crew-steps [data-team-phase=api_test]').click();
+  assert.match(await q('.activity-system').innerText(),/13/);
+  assert.equal(await p.locator('.activity-row').count(),0);
+  await shot('activity-check');
+  await q('.activity-handoff [data-show-result]').click();
+  await q('[data-result=WB07]').waitFor();
+  await q('.crew-steps [data-team-phase=release]').click();
   const report=await p.evaluate(async()=>{
     let content;
     const create=URL.createObjectURL;
@@ -163,6 +207,94 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
  finally{await app.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
 
+async function checkDesk(p,shot){
+  const q=s=>p.locator(s).first(), dock=q('#project-context');
+  const button=q('#context-toggle'), project=q('[data-recent="wb-71b92bec79"]');
+  const size=async (width,height)=>{
+    await p.setViewportSize({width,height});
+    await p.waitForTimeout(180);
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'workspace overflow');
+  };
+  await button.click();
+  await dock.waitFor();
+  const grip=dock.getByRole('separator');
+  const oldWidth=await grip.getAttribute('aria-valuenow');
+  await grip.press('ArrowLeft');
+  assert.equal(Number(await grip.getAttribute('aria-valuenow')),Number(oldWidth)+16);
+  const edge=await grip.boundingBox();
+  await p.mouse.move(edge.x+5,edge.y+80);
+  await p.mouse.down();
+  await p.mouse.move(edge.x+21,edge.y+80,{steps:3});
+  await p.mouse.up();
+  const dragged=Number(await grip.getAttribute('aria-valuenow'));
+  assert.ok(Math.abs(dragged-Number(oldWidth))<=2);
+  await p.reload();
+  await project.click();
+  await dock.waitFor();
+  assert.equal(Number(await grip.getAttribute('aria-valuenow')),dragged);
+  await q('[data-team-phase=api_test]').click();
+  assert.match(await q('.context-current h3').innerText(),/WB07/);
+  assert.ok(await q('.context-current [data-peek-file] span').evaluate(el=>el.clientWidth>120));
+  await shot('desk-current');
+  await q('[data-panel=files]').click();
+  const input=q('.context-files input');
+  await input.fill('no-such-file');
+  await q('.context-list p').waitFor();
+  await input.fill('spec.json');
+  await q('.context-list [data-peek-file]:visible').click();
+  await q('.desk-reader select').waitFor();
+  assert.match(await q('.desk-reader select option:checked').innerText(),/spec\.json/);
+  await p.keyboard.press('Escape');
+  await input.fill('');
+  await shot('desk-files');
+  await size(1050,720);
+  assert.ok(await q('[data-step-scroll="-1"]').isVisible());
+  await q('[data-step-scroll="-1"]').click();
+  await p.waitForFunction(()=>document.querySelector('.crew-steps').scrollLeft<10);
+  await shot('desk-small');
+  await p.keyboard.press('Control+Alt+i');
+  await dock.waitFor({state:'hidden'});
+  await size(1464,900);
+  await project.click({button:'right'});
+  await q('[data-rail-action=alias]').click();
+  await q('#rail-alias').fill('市集 · 测试别名');
+  await q('#rail-dialog [type=submit]').click();
+  await p.locator('[data-recent]').filter({hasText:'市集 · 测试别名'}).waitFor();
+  assert.equal(await q('.crew-head h1').innerText(),'闲置市集');
+  await project.hover();
+  await q('[data-project-more]').click();
+  await q('[data-rail-action=archive]').click();
+  await q('#rail-dialog').waitFor();
+  await p.keyboard.press('Escape');
+  await project.waitFor();
+  await q('#open-settings').click();
+  await q('[data-view=appearance]').click();
+  await q('[data-pref=theme]').selectOption('dark');
+  await q('html[data-theme=dark]').waitFor();
+  await q('#pref-back').click();
+  await button.click();
+  await q('[data-team-phase=planning]').click();
+  await shot('desk-dark');
+  await q('[data-crew-mode=activity]').click();
+  await q('.activity-row summary').click();
+  assert.ok(await q('.activity-board').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await shot('activity-dark');
+  await q('[data-crew-mode=results]').click();
+  await button.click();
+  await q('#open-settings').click();
+  await q('[data-view=appearance]').click();
+  await q('[data-pref=theme]').selectOption('light');
+  await q('html[data-theme=light]').waitFor();
+  await q('#pref-back').click();
+  await q('[data-team-phase=release]').click();
+  await project.click({button:'right'});
+  await q('[data-rail-action=alias]').click();
+  await q('#rail-alias').fill('');
+  await q('#rail-dialog [type=submit]').click();
+  await p.locator('[data-recent]').filter({hasText:'闲置市集'}).waitFor();
+  console.log('PASS desktop context, file search, node preview, sizing, alias, archive cancel and theme');
+}
+
 // Exercise an unchanged node version while only the request ledger changes.
 async function testMonitor(p,shot){
  const phases=['intake','meeting','spec','planning','design_review','coding','api_test','e2e_test','review','release']
@@ -181,6 +313,11 @@ async function testMonitor(p,shot){
  assert.equal(await p.locator('[data-request-start]').count(),1);
  assert.match(await p.locator('.run-meter').innerText(),/未报告/);
  await shot('team-live');
+ await p.locator('[data-crew-mode=activity]').click();
+ assert.equal(await p.locator('.activity-state.live').count(),1);
+ assert.equal(await p.locator('.activity-state.sent').count(),2);
+ await shot('activity-live');
+ await p.locator('[data-crew-mode=results]').click();
  await p.locator('[data-team-phase="spec"]').first().click();
  await p.locator('.follow-node').click();await p.locator('.on-model').waitFor();
  Object.assign(budget,{active_requests:[],in_flight:0,failed:1});
@@ -191,4 +328,7 @@ async function testMonitor(p,shot){
  assert.match(await p.locator('.crew-recovery').innerText(),/截断/);
  assert.equal(await p.locator('.on-model').count(),0);
  await shot('team-cause');
+ await p.locator('[data-crew-mode=activity]').click();
+ await p.locator('[data-activity-filter=issues]').click();
+ assert.equal(await p.locator('.activity-state.warn').count(),1);
 }

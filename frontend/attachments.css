@@ -1,0 +1,41 @@
+/* Draft references share the same palette as the composer and the project inspector. */
+#home-compose.dragging{border-color:var(--shell-accent);background:var(--focus-wash)}
+#home-compose [hidden],.reference-list [hidden]{display:none!important}
+#home-compose .compose-actions{flex-wrap:wrap}
+#home-compose [data-add-file]{justify-content:center;flex:none;padding:6px;width:32px}
+#home-compose [data-add-reference]{white-space:nowrap;flex:none;background:var(--inset);font-size:12px}
+#home-compose .chat-model{max-width:min(44%,290px)}
+#home-compose:has([data-add-reference]) .chat-model{max-width:min(36%,248px)}
+.attach-area{margin:0 6px 10px;text-align:left}
+.attach-items{display:flex;gap:7px;overflow:auto;scrollbar-width:thin}
+.attach-items>div{display:flex;align-items:center;flex:none;gap:6px;padding:5px;background:var(--inset);border:1px solid var(--divider);border-radius:11px}
+.attach-items button,.attach-preview button:not(.button){display:flex;align-items:center;gap:9px;border:0;background:transparent;color:var(--heading);padding:3px;border-radius:6px;text-align:left}
+.attach-items button:hover,.attach-preview button:not(.button):hover{background:var(--selected)}
+.attach-items img{width:38px;height:38px;object-fit:cover;border-radius:6px;border:1px solid var(--divider)}
+.attach-items svg{width:22px;height:22px;color:var(--shell-accent)}
+.attach-items span,.attach-items small{display:block;max-width:158px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.attach-items span{font-size:13px;font-weight:550}
+.attach-items small,.attach-area [role=status],.sent-files{font-size:12px;line-height:1.55;color:var(--caption);font-weight:400}
+.attach-area [role=status]{margin-top:6px}
+.attach-area .invalid[role=status]{color:var(--error-ink)}
+.attach-dismiss{font-size:12px;border:0;color:var(--shell-accent);background:none;padding:4px 0;text-decoration:underline}
+.attach-items [data-remove-ref],.attach-preview header button{justify-content:center;width:24px;height:24px;font-size:18px;color:var(--secondary)}
+.sent-files{display:flex;align-items:center;gap:5px;padding-top:6px}
+.sent-files svg{width:14px;flex:none}
+dialog.attach-preview{width:min(700px,86vw);max-height:85dvh;background:var(--shell-surface);color:var(--heading);padding:20px 22px;border-radius:16px}
+dialog.attach-preview[open]{display:flex;flex-direction:column;gap:13px}
+.attach-preview .dialog-header{margin:0;padding:0 0 10px}
+.attach-preview h2{font-size:17px;overflow-wrap:anywhere}
+.attach-preview p,.attach-preview [role=status]{font-size:13px;color:var(--secondary);margin:0;line-height:1.65}
+.attach-preview textarea,.attach-preview input{display:block;background:var(--inset);border:1px solid var(--control-edge);border-radius:9px;padding:12px;color:var(--heading);width:100%;font-size:14px}
+.attach-preview textarea{height:43vh;font:14px/1.6 var(--font-mono);resize:vertical;min-height:120px}
+.attach-preview img{object-fit:contain;min-height:0;max-height:62vh}
+.attach-preview footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.attach-preview .button{color:var(--shell-surface);background:var(--black);flex:none}
+.reference-list{overflow:auto;max-height:46vh;scrollbar-width:thin}
+.attach-preview .reference-list button{padding:10px;width:100%;font-size:13px;overflow-wrap:anywhere}
+.reference-list svg{flex:none}
+.reference-list span{width:40%;flex:none;color:var(--secondary)}
+@media(max-height:740px){
+  .chat-active:has(.attach-area:not([hidden])) #home-idea{max-height:15vh}
+}

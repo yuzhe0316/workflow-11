@@ -63,7 +63,7 @@ export function canExportHandoffs(run){
     &&present(run.package.sha256)&&array(run.phases).length);
 }
 
-function reportFor(run){
+export function reportFor(run){
   if(canExportHandoffs(run)&&run.node_handoffs?.archive===run.package.sha256)return run.node_handoffs;
 }
 

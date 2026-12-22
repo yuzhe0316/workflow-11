@@ -387,7 +387,8 @@ class ChatCompletionsProvider:
         user = json.dumps(payload, ensure_ascii=False, allow_nan=False)
         headers, body = self._request_parts(model, system, user, max_tokens, strong)
         encoded = json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
-        if len(encoded) > (2_097_152 if project else MAX_INPUT_BYTES):
+        with_references = payload.get("kind") == "conversation" and payload.get("references")
+        if len(encoded) > (2_097_152 if project else 196_608 if with_references else MAX_INPUT_BYTES):
             raise ProviderError("模型输入超过原型限制，请缩短议题或已引用材料。")
         request = Request(self.endpoint, data=encoded, headers=headers, method="POST")
         return _request_attempt("api", lambda: self._dispatch(request, model, project, max_tokens))

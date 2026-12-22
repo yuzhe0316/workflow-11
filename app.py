@@ -305,6 +305,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             except ImportError:
                 return 200, {"actors": [], "default": DEFAULT_ACTOR}
             return 200, {"actors": describe_actors(), "default": DEFAULT_ACTOR}
+        if path == "/api/chat/document" and method == "POST":
+            from workflow import chat_attachments
+            try:
+                return 200, chat_attachments.document(self._read_body(chat_attachments.MAX_BODY))
+            except ValueError as exc:
+                raise ApiError(400, "document_error", str(exc)) from None
         if path == "/api/chat":
             from workflow.conversation import converse, discard_chat, read_chat
             try:
@@ -313,7 +319,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 if method == "DELETE":
                     return 200, discard_chat(engine.store, query.get("chat_id", [""])[0])
                 if method == "POST":
-                    return 200, converse(self.server.whitebox, self._read_body(),
+                    from workflow import chat_attachments
+                    return 200, converse(self.server.whitebox, self._read_body(chat_attachments.MAX_BODY),
                                          desktop=bool(getattr(self.server, "desktop_token", None)))
                 raise ApiError(405, "method_not_allowed", "不支持该对话操作。")
             except (ValueError, ProviderError) as exc:
@@ -749,14 +756,14 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 raise ApiError(409, "replay_unavailable", str(exc)) from None
             raise
 
-    def _read_body(self):
+    def _read_body(self, max_bytes=MAX_BODY):
         if self.headers.get_content_type() != "application/json":
             raise ApiError(415, "json_required", "请使用 JSON 提交请求。")
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError as error:
             raise ApiError(400, "invalid_length", "请求长度无效。") from error
-        if length < 1 or length > MAX_BODY:
+        if length < 1 or length > max_bytes:
             raise ApiError(413, "body_size", "请求内容为空或超出长度限制。")
         try:
             data = json.loads(self.rfile.read(length))
@@ -826,6 +833,13 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             "/showcase.js": ("showcase.js", "text/javascript; charset=utf-8"),
             "/showcase.css": ("showcase.css", "text/css; charset=utf-8"),
             "/node-results.css": ("node-results.css", "text/css; charset=utf-8"),
+            "/desk.css": ("desk.css", "text/css; charset=utf-8"),
+            "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
+            "/attachments.js": ("attachments.js", "text/javascript; charset=utf-8"),
+            "/attachments.css": ("attachments.css", "text/css; charset=utf-8"),
+            "/activity.js": ("activity.js", "text/javascript; charset=utf-8"),
+            "/activity.css": ("activity.css", "text/css; charset=utf-8"),
+            "/project-rail.css": ("project-rail.css", "text/css; charset=utf-8"),
             "/exchange-preview.png": ("exchange-preview.png", "image/png"),
             "/quality.css": ("quality.css", "text/css; charset=utf-8"),
             "/composer.js": ("composer.js", "text/javascript; charset=utf-8"),

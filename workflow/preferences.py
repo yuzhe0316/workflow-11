@@ -29,6 +29,11 @@ def preferences(store, patch=None):
             continue
         if key == "requestLimit" and type(value) is int and 1 <= value <= 1000:
             continue
+        if key == "projectNames" and isinstance(value, dict) and len(value) <= 500:
+            if all(isinstance(project, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", project)
+                   and isinstance(name, str) and name.strip() == name and 1 <= len(name) <= 60
+                   and name.isprintable() for project, name in value.items()):
+                continue
         if key in LISTS and isinstance(value, list) and len(value) <= 500:
             if all(isinstance(v, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", v) for v in value):
                 continue

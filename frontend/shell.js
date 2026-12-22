@@ -10,10 +10,11 @@ const sections=[
 const defaults={
   nickname:'',theme:'light',accent:'blue',size:'normal',motion:true,typeface:'system',
   participation:'auto',review:'auto',requestLimit:50,sort:'recent',notifications:'always',
-  sound:false,notifyFinish:true,notifyReview:true,sendKey:'enter',archived:[],pinned:[]
+  sound:false,notifyFinish:true,notifyReview:true,sendKey:'enter',archived:[],pinned:[],projectNames:{}
 };
 const shortcuts=[
   ['快速查找项目与任务','Ctrl K'],['打开设置','Ctrl ,'],['新建对话','Ctrl N'],['回到首页','Ctrl Shift H'],
+  ['协作台 · 打开或收起项目资料','Ctrl Alt I'],
   ['打开 Agent 接入','Ctrl Shift A'],['协作台','Ctrl 1'],['任务网络','Ctrl 2'],
   ['执行详情','Ctrl 3'],['交付中心','Ctrl 4'],['返回工作区 / 关闭弹窗','Esc']
 ];
@@ -121,11 +122,23 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
       shortcuts.map(([name,combo])=>`<div class="pref-row shortcut-row"><span>${name}</span><div>${combo.split(' ').map(k=>`<kbd>${k}</kbd>`).join('')}</div></div>`).join('')+'<p id="shortcut-empty" hidden>没有匹配的快捷键。</p>'),
     archives:()=>group('项目列表',projectRows(false))+group('已归档',projectRows(true))
   };
+  const projectId=r=>r.lineage?.project||r.id;
+  const projectName=r=>Object.hasOwn(pref.projectNames,projectId(r))?pref.projectNames[projectId(r)]:r.title||r.id;
+  const family=r=>state.runs.filter(v=>projectId(v)===projectId(r)).map(v=>v.id);
+  // Older preferences stored pins by run ID. Keep them when a project changes its default version.
+  const pinKeys=()=>new Set([...pref.pinned,...state.runs.filter(r=>pref.pinned.includes(r.id)).map(projectId)]);
+  function togglePin(r){
+    const keys=new Set(pref.pinned), pinned=pinKeys().has(projectId(r));
+    for(const id of family(r))keys.delete(id);
+    if(pinned)keys.delete(projectId(r));else keys.add(projectId(r));
+    return save({pinned:[...keys]});
+  }
   function projectRows(archived){
     const items=state.runs.filter(r=>pref.archived.includes(r.id)===archived);
+    const pins=pinKeys();
     return items.map(r=>`<div class="pref-row pref-project">
-      <span><strong>${e(r.title||r.id)}${r.lineage?' · V'+r.lineage.number:''}</strong><small>${e(statusText(r.status))} · ${e(date(r.updated_at||r.created_at))}</small></span>
-      <div>${!archived?`<button data-pin="${e(r.id)}">${pref.pinned.includes(r.id)?'取消置顶':'置顶'}</button>`:''}
+      <span><strong>${e(projectName(r))}${r.lineage?' · V'+r.lineage.number:''}</strong><small>${projectName(r)!==(r.title||r.id)?e(r.title||r.id)+' · ':''}${e(statusText(r.status))} · ${e(date(r.updated_at||r.created_at))}</small></span>
+      <div>${!archived?`<button data-pin="${e(r.id)}">${pins.has(projectId(r))?'取消置顶':'置顶'}</button>`:''}
       <button data-archive="${e(r.id)}">${archived?'恢复':'归档'}</button></div></div>`).join('')||'<p class="pref-empty">'+(archived?'归档后，项目会从左侧列表隐藏，文件和记录仍会保留。':'暂无项目。')+'</p>';
   }
   function renderPage(){
@@ -168,16 +181,25 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
       if(!previous||r.lineage?.head===r.id)projects.set(key,r);
     }
     const rows=[...projects.values()];
-    rows.sort((a,b)=>Number(pref.pinned.includes(b.id))-Number(pref.pinned.includes(a.id))||
-      (pref.sort==='name'?String(a.title||a.id).localeCompare(b.title||b.id,'zh-CN'):0));
+    const pins=pinKeys();
+    rows.sort((a,b)=>Number(pins.has(projectId(b)))-Number(pins.has(projectId(a)))||
+      (pref.sort==='name'?projectName(a).localeCompare(projectName(b),'zh-CN'):0));
     composer.renderThreads();
     const list=byId('desk-recent');
-    const html=rows.map(r=>`<button type="button" data-recent="${e(r.id)}" ${state.busy?'disabled':''}
-      ${r.id===state.run?.id||r.lineage&&r.lineage.project===state.run?.lineage?.project?'aria-current="true"':''} title="${e(r.title||r.id)} · ${e(statusText(r.status))}">
-      ${icon(pref.pinned.includes(r.id)?'pin':'folder')}<span>${e(r.title||r.id)}</span>${r.lineage?.number>1?`<small>V${r.lineage.number}</small>`:''}
-      ${['running','waiting_human','failed'].includes(r.status)?`<i class="${r.status}"></i>`:''}</button>`).join('')||
+    const html=rows.map(r=>`<div class="rail-project"><button type="button" data-recent="${e(r.id)}" ${state.busy?'disabled':''}
+      ${state.run&&projectId(r)===projectId(state.run)?'aria-current="true"':''} title="${e(projectName(r))} · ${e(statusText(r.status))}">
+      ${icon(pins.has(projectId(r))?'pin':'folder')}<span>${e(projectName(r))}</span>${r.lineage?.number>1?`<small>V${r.lineage.number}</small>`:''}
+      <i class="${e(r.status)}" role="img" aria-label="${e(statusText(r.status))}"></i></button>
+      <button type="button" data-project-more="${e(r.id)}" aria-label="${e(projectName(r))}的更多操作" title="更多操作"
+        aria-haspopup="menu" aria-expanded="false" aria-controls="rail-menu">⋯</button></div>`).join('')||
       `<small>${state.loaded?'还没有项目':'正在读取…'}</small>`;
-    if(list.dataset.rows!==html){list.innerHTML=html;list.dataset.rows=html;}
+    if(list.dataset.rows!==html){
+      const focused=list.contains(document.activeElement)?document.activeElement.dataset:null;
+      list.innerHTML=html;list.dataset.rows=html;
+      const active=focused?.projectMore||focused?.recent;
+      if(active)list.querySelector(`[${focused.projectMore?'data-project-more':'data-recent'}="${CSS.escape(active)}"]`)?.focus({preventScroll:true});
+    }
+    if(settings||!list.querySelector('[data-project-more][aria-expanded=true]'))menu.hidePopover();
   }
   function notificationStatus(){
     if(!('Notification' in window))return '当前环境支持应用内提醒。';
@@ -211,6 +233,119 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
   }
   byId('rail-search').onclick=openFinder;
   byId('rail-manage').onclick=()=>switchView('archives');
+  const recent=byId('desk-recent');
+  const menu=document.createElement('div'), dialog=document.createElement('dialog');
+  menu.id='rail-menu';
+  menu.popover='auto';
+  menu.setAttribute('role','menu');
+  dialog.id='rail-dialog';
+  dialog.className='dialog';
+  dialog.setAttribute('aria-labelledby','rail-dialog-title');
+  document.body.append(menu,dialog);
+  function openMenu(row,event){
+    const button=row.querySelector('[data-project-more]');
+    const r=state.runs.find(item=>item.id===button.dataset.projectMore);
+    if(!r)return;
+    menu.hidePopover();
+    menu.setAttribute('aria-label',projectName(r)+'的操作');
+    menu.innerHTML=[
+      ['pin','pin',pinKeys().has(projectId(r))?'取消置顶':'置顶项目'],
+      ['alias','new','修改侧栏别名'],['archive','archive','归档项目']
+    ].map(([action,symbol,label])=>`<button type="button" role="menuitem" tabindex="-1" data-rail-action="${action}">${icon(symbol)}${label}</button>`).join('');
+    menu.onbeforetoggle=ev=>button.setAttribute('aria-expanded',String(ev.newState==='open'));
+    menu.onclick=async ev=>{
+      const action=ev.target.closest('button')?.dataset.railAction;
+      if(!action)return;
+      menu.hidePopover();
+      button.focus({preventScroll:true});
+      if(action==='pin'){
+        await togglePin(r);
+        recent.querySelector(`[data-project-more="${CSS.escape(r.id)}"]`)?.focus();
+      }else editProject(r,action);
+    };
+    menu.showPopover();
+    const rect=button.getBoundingClientRect(), point=event.type==='contextmenu'&&event.clientX;
+    menu.style.left=Math.max(8,Math.min(point?event.clientX:rect.left,innerWidth-menu.offsetWidth-8))+'px';
+    menu.style.top=Math.max(8,Math.min(point?event.clientY:rect.bottom,innerHeight-menu.offsetHeight-8))+'px';
+    menu.firstElementChild.focus({preventScroll:true});
+  }
+  recent.addEventListener('contextmenu',ev=>{
+    const row=ev.target.closest('.rail-project');
+    if(row){ev.preventDefault();openMenu(row,ev);}
+  });
+  // The native popover dismisses on pointerup before the opener's click event.
+  let dismissButton;
+  recent.addEventListener('pointerdown',ev=>{
+    dismissButton=ev.target.closest('[data-project-more][aria-expanded=true]');
+  });
+  recent.addEventListener('click',ev=>{
+    const button=ev.target.closest('[data-project-more]');
+    if(button&&(!ev.detail||button!==dismissButton))openMenu(button.parentElement,ev);
+    dismissButton=null;
+  });
+  recent.addEventListener('keydown',ev=>{
+    const row=ev.target.closest('.rail-project');
+    if(row&&((ev.shiftKey&&ev.key==='F10')||ev.key==='ContextMenu'||(ev.key==='ArrowDown'&&ev.target.dataset.projectMore))){
+      ev.preventDefault();
+      openMenu(row,ev);
+    }
+  });
+  menu.onkeydown=ev=>{
+    const items=[...menu.children], i=items.indexOf(document.activeElement);
+    if(ev.key==='Escape'||ev.key==='Tab'){
+      if(ev.key==='Escape')ev.preventDefault();
+      recent.querySelector('[data-project-more][aria-expanded=true]')?.focus({preventScroll:true});
+      menu.hidePopover();
+      return;
+    }
+    const index={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:items.length-1}[ev.key];
+    if(typeof index==='number'){
+      ev.preventDefault();
+      items[(index+items.length)%items.length].focus();
+    }
+  };
+  byId('rail-work').addEventListener('scroll',()=>menu.hidePopover());
+  window.addEventListener('resize',()=>menu.hidePopover());
+  function editProject(r,action){
+    const alias=action==='alias', id=projectId(r);
+    const members=family(r).filter(k=>!pref.archived.includes(k));
+    dialog.innerHTML=`<form><header class="dialog-header"><h2 id="rail-dialog-title">${alias?'修改侧栏别名':'归档项目'}</h2></header>
+      ${alias?`<label for="rail-alias">侧栏别名</label>
+        <input id="rail-alias" maxlength="60" autocomplete="off" placeholder="${e(r.title||r.id)}">
+        <p>仅在本工作区的侧栏和项目管理中显示。留空恢复原名。</p>`:
+        `<p>从侧栏隐藏「${e(projectName(r))}」${members.length>1?'的 '+members.length+' 个版本':''}？运行记录与文件都会保留，可在「设置 → 项目管理」恢复。</p>`}
+      <p role="alert" hidden></p>
+      <footer class="dialog-actions"><button class="button button-secondary" type="button">取消</button>
+      <button class="button" type="submit">${alias?'保存':'确认归档'}</button></footer></form>`;
+    const input=byId('rail-alias'), form=dialog.querySelector('form');
+    if(input)input.value=projectName(r);
+    const cancel=form.querySelector('[type=button]');
+    cancel.onclick=()=>dialog.close();
+    dialog.showModal();
+    if(input)input.select();else cancel.focus();
+    form.onsubmit=async ev=>{
+      ev.preventDefault();
+      let patch;
+      if(alias){
+        const name=input.value.trim(), names={...pref.projectNames};
+        if(!name||name===r.title)delete names[id];else names[id]=name;
+        patch={projectNames:names};
+      }else patch={archived:[...new Set([...pref.archived,...members])]};
+      const submit=form.querySelector('[type=submit]');
+      submit.disabled=cancel.disabled=true;
+      const ok=await save(patch);
+      if(dialog.firstChild!==form)return;
+      if(ok){
+        dialog.close();
+        (alias?recent.querySelector(`[data-project-more="${CSS.escape(r.id)}"]`):byId('rail-manage'))?.focus({preventScroll:true});
+      }else{
+        submit.disabled=cancel.disabled=false;
+        const error=form.querySelector('[role=alert]');
+        error.hidden=false;
+        error.textContent='未能保存，请检查输入或稍后重试。';
+      }
+    };
+  }
   root.addEventListener('change',async event=>{
     const field=event.target,key=field.dataset.pref;
     if(!key)return;
@@ -244,11 +379,12 @@ export function createShell({state,root,api,icon,escape:e,statusText,toast,date,
       if(byId('notify-status'))byId('notify-status').textContent=notificationStatus();
     }
     if(pin||archive){
-      const id=pin||archive,key=pin?'pinned':'archived';
-      const ids=new Set(pref[key]);
-      if(ids.has(id))ids.delete(id);else ids.add(id);
+      const row=state.runs.find(r=>r.id===(pin||archive));
+      if(!row)return;
       button.disabled=true;
-      if(await save({[key]:[...ids]})&&state.view==='archives')renderPage();
+      const archived=pref.archived.includes(archive)?pref.archived.filter(k=>k!==archive):[...pref.archived,archive];
+      const saved=await (pin?togglePin(row):save({archived}));
+      if(saved&&state.view==='archives')renderPage();
     }
   });
   document.addEventListener('keydown',ev=>{

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workflow.local_driver import LocalDriver
 from workflow.provider import AnthropicMessagesProvider, ChatCompletionsProvider, DemoProvider, ProviderError
 from workflow.store import RunStore
+from workflow.whitebox.engine import WhiteboxEngine
 from workflow.whitebox.request_ledger import Ledger
 
 
@@ -51,6 +52,32 @@ class RequestLedgerTests(unittest.TestCase):
 
     def track(self, run="api", limit=30, seat="markup", ledger=None, limits=None):
         return (ledger or self.ledger).track(run, "coding", seat, "AG-1", limit, limits)
+
+    def test_version_receipts_are_live_only_and_never_transferred(self):
+        engine = WhiteboxEngine(self.store)
+        first = engine.create_run("财务", "校园财务系统，支持报销和预算管理。", variant="finance")["id"]
+        with self.track(run=first):
+            generate(API)
+        fork = self.store.get(first)
+        fork.update(id="v2", budget_parent=first, version=0)
+        self.store.append(fork, "run.created", "fixture")
+        with self.track(run="v2"):
+            generate(CLI)
+        for run, channel, tokens in ((first, "api", 8), ("v2", "cli", None)):
+            with patch.object(engine.ledger, "summary", wraps=engine.ledger.summary) as summary:
+                detail = engine.get_run(run)
+                summary.assert_called_once()
+            self.assertEqual(detail["budget"]["used"], 2)
+            receipt, = detail["agent_receipts"]
+            self.assertEqual((receipt["channel"], receipt["tokens"]), (channel, tokens))
+            self.assertEqual((receipt["agent_id"], receipt["node_id"]), ("AG-1", "coding"))
+            self.assertNotIn("agent_receipts", detail["budget"])
+            self.assertNotIn("agent_receipts", self.store.get(run))
+            self.assertNotIn("agent_receipts", engine.get_run(run, at=1))
+        self.assertTrue(self.store.delete_run(first))
+        survivor = WhiteboxEngine(RunStore(self.path)).get_run("v2")
+        self.assertEqual(survivor["budget"]["used"], 2)
+        self.assertEqual([r["channel"] for r in survivor["agent_receipts"]], ["cli"])
 
     def test_token_budget_serializes_until_receipt(self):
         limits = {"tokens": 8}
@@ -166,12 +193,17 @@ class RequestLedgerTests(unittest.TestCase):
                 generate(CLI)
         self.assertEqual(blocked.exception.reason, "budget_exhausted")
         self.cli.assert_not_called()
-        summary = self.ledger.summary("api", 2)
+        receipts = []
+        summary = self.ledger.summary("api", 2, receipts=receipts)
+        self.assertEqual([r["state"] for r in receipts], ["failed", "succeeded"])
+        for receipt in receipts:
+            self.assertEqual(set(receipt), {"agent_id", "node_id", "channel", "state",
+                                            "started_at", "finished_at", "tokens"})
         self.assertEqual((summary["failed"], summary["succeeded"], summary["api"]), (1, 1, 2))
         self.assertEqual((summary["known_tokens"], summary["tokens_unknown"]), (8, 1))
         with self.store._connection() as conn:
             rows = conn.execute("SELECT * FROM model_requests").fetchall()
-        encoded = json.dumps([rows, summary], allow_nan=False)
+        encoded = json.dumps([rows, summary, receipts], allow_nan=False)
         for private in ("private prompt", "fixture-credential", "private answer", API.endpoint):
             self.assertNotIn(private, encoded)
         self.assertTrue(self.store.delete_run("api"))
@@ -205,7 +237,10 @@ class RequestLedgerTests(unittest.TestCase):
         def during_send(*args):
             book = Ledger(RunStore(self.path))
             observations.extend([book.summary("api", 3)["in_flight"], book.acknowledge("api")])
-            live, = book.summary("api", 3)["active_requests"]
+            receipts = []
+            live, = book.summary("api", 3, receipts=receipts)["active_requests"]
+            self.assertEqual(receipts[0]["state"], "in_flight")
+            self.assertIsNone(receipts[0]["finished_at"])
             self.assertEqual((live["agent_id"], live["channel"]), ("AG-1", "api"))
             self.assertTrue(live["started_at"])
             self.assertEqual(book.summary("cli", 3)["active_requests"], [])
@@ -229,13 +264,18 @@ class RequestLedgerTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, __file__, "--interrupt", str(self.path)], timeout=20)
         self.assertEqual(proc.returncode, 23)
         book = Ledger(RunStore(self.path))
-        self.assertEqual(book.summary("api", 30)["pending"], 1)
+        receipts = []
+        self.assertEqual(book.summary("api", 30, receipts=receipts)["pending"], 1)
+        self.assertEqual(receipts[0]["state"], "pending")
+        self.assertIsNone(receipts[0]["finished_at"])
         with self.track(ledger=book), self.assertRaises(ProviderError) as blocked:
             generate(API)
         self.assertEqual(blocked.exception.reason, "receipt_pending")
         self.api.assert_not_called()
         self.assertEqual(book.acknowledge("api"), 1)
-        self.assertEqual(book.summary("api", 30)["remaining"], 29)
+        receipts = []
+        self.assertEqual(book.summary("api", 30, receipts=receipts)["remaining"], 29)
+        self.assertEqual(receipts[0]["state"], "acknowledged")
         self.assertIn("缺少", book.summary("api", 30, {"seconds": 600})["stop_reason"])
 
     def test_only_actual_tracked_dispatches(self):
