@@ -131,6 +131,18 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
   await q('#pref-back').click();await q('[data-recent="wb-71b92bec79"]').click();
   await q('[data-result=WB10]').waitFor();
   await checkDesk(p,shot);
+  await q('[data-view=dag]').click();
+  await q('.nt-pulse').waitFor();
+  assert.equal(await p.locator('.nt-card').count(),9);
+  assert.equal(await q('[data-signal=done] b').innerText(),'9');
+  assert.equal(await q('[data-signal=retry] b').innerText(),'3');
+  await shot('network-market');
+  await q('[data-signal=retry]').click();
+  await q('.nt-proof').waitFor();
+  await shot('network-detail');
+  await q('.nt-proof [data-show-activity]').click();
+  await q('.activity-board').waitFor();
+  await q('[data-crew-mode=results]').click();
   await q('[data-crew-mode=activity]').click();
   await q('.crew-steps [data-team-phase=planning]').click();
   assert.equal(await p.locator('.activity-row').count(),3);
@@ -331,4 +343,28 @@ async function testMonitor(p,shot){
  await p.locator('[data-crew-mode=activity]').click();
  await p.locator('[data-activity-filter=issues]').click();
  assert.equal(await p.locator('.activity-state.warn').count(),1);
+ // Simulate a new revision of the monitored run, without a model connection.
+ Object.assign(run,{status:'running',version:14,node:'WB06',stage:'coding',error:null,allowed_actions:[],
+  work_plan:['markup','logic','style'].map((id,i)=>({id,role:id,title:['页面结构','订单交互','样式排版'][i],depends_on:i?['markup']:[],estimate_hours:i+1})),
+  agent_runs:[{id:'AG-04',node:'coding',status:'completed',role:'markup'},
+    {id:'AG-05',node:'coding',status:'running',role:'logic'}],
+  agent_receipts:[{node_id:'coding',agent_id:'AG-05',state:'in_flight',channel:'cli'}]});
+ phases.slice(3,5).forEach(n=>n.status='completed');
+ Object.assign(phases[5],{status:'running',attempt_start:0});
+ await p.reload();await p.locator('[data-recent="'+run.id+'"]').click();
+ await p.locator('[data-view=dag]').click();
+ await p.locator('.nt-card[data-execution=live]').waitFor();
+ assert.equal(await p.locator('.nt-card[data-execution=live]').count(),1);
+ assert.match(await p.locator('.nt-card[data-execution=live]').innerText(),/调用中/);
+ assert.equal(await p.locator('.edge-live').count(),1);
+ await shot('network-running');
+ Object.assign(run,{status:'failed',version:15});
+ phases[5].status=run.agent_runs[1].status=run.agent_receipts[0].state='failed';
+ await p.locator('.nt-card[data-execution=failed]').waitFor();
+ assert.ok(await p.locator('.edge-blocked').count()>0);
+ await shot('network-blocked');
+ await p.locator('.nt-card[data-execution=blocked]').last().click();
+ assert.equal(await p.locator('.nt-proof [data-task]').count(),1);
+ await p.locator('.nt-proof [data-task]').first().click();
+ assert.match(await p.locator('.nt-drawer header').innerText(),/logic/);
 }

@@ -1,3 +1,5 @@
+import {executionGraph} from './task-state.js';
+
 export const effortLabel = level=>({low:'低',medium:'中',high:'高',xhigh:'极高',ultra:'Ultra'})[level]||'模型默认';
 export const accessLabel = mode=>({project:'项目读写',full:'完全访问',structured:'仅回复'})[mode]||'仅回复';
 export const seats = [
@@ -132,13 +134,14 @@ export function project(run, full, preview=false, draft=null) {
       id,code:id,label:['需求录入','独立讨论','方案设计','多方评估','需求规格','需求签收','模拟交付'][i],
       status:run.stage===id?run.status:run.status==='completed'?'completed':'planned'
     }));
+    const ids=new Map(steps.map(p=>[p.id,p.code||p.id]));
     tasks=steps.map((p,i)=>({id:p.code||p.id, title:p.label||p.title, node:wb?p.id:null,
       desc:p.summary||run.nodes?.[i]?.description||'等待节点执行',role:p.role_label||run.nodes?.[i]?.role_label||'流程节点',
-      status:status(p),deps:i?[steps[i-1].code||steps[i-1].id]:[],group:Math.floor(i/(steps.length===10? 4:3)),
+      status:status(p),deps:Array.isArray(p.depends_on)?p.depends_on.map(id=>ids.get(id)||id):i?[steps[i-1].code||steps[i-1].id]:[],group:Math.floor(i/(steps.length===10? 4:3)),
       reqs:[],flow:true}));
   } else {
     tasks=items.map(t=>{
-      const node=wb?(['rest','resource'].includes(run.variant)?({T1:'coding',T2:'coding',U1:'coding',B1:'coding',B2:'coding',T3:'api_test',T4:'coding',T5:'e2e_test',T6:'review'})[t.id]:stageOf[t.id]):null;
+      const node=wb?(['rest','resource'].includes(run.variant)?({T1:'coding',T2:'coding',U1:'coding',B1:'coding',B2:'coding',T3:'api_test',T4:'coding',T5:'e2e_test',T6:'release'})[t.id]:stageOf[t.id]):null;
       const planned=draft?.find(d=>d.id===t.id);
       const evidence={T1:'reqboard/core.py · 数据模型与存储',T2:'reqboard/cli.py · 命令行与输出',T3:'tests/test_core.py · 单元回归',
         T4:'tests/test_api.py · 契约与边界',T5:'tests/test_e2e.py · CLI 完整流程',T6:'审查意见 · 缺陷核销 · 完整回归'};
@@ -146,7 +149,7 @@ export function project(run, full, preview=false, draft=null) {
       const role=roles[t.role]||roles[t.id]||t.role||'任务';
       return {id:t.id,title:t.title,node,role,desc:desc||role+' · '+(t.depends_on?.length?'完成前置任务后开始':'可独立开始'),
         hours:planned?.hours??(Number(t.estimate_hours)||null),reqs:t.requirement_ids||[],deps:planned?.deps||t.depends_on||[],
-        status:t.status || (node?status(phase[node]):'planned'),group:node==='review'?2:['api_test','e2e_test'].includes(node)||t.id==='T3'?1:0};
+        status:node?status(phase[node]):t.status||'planned',group:['review','release'].includes(node)?2:['api_test','e2e_test'].includes(node)?1:0};
     });
     if(wb && full) {
       const refs=new Set(tasks.flatMap(t=>t.deps));
@@ -160,12 +163,26 @@ export function project(run, full, preview=false, draft=null) {
         gate('CHECK-UX','e2e_test','交互与验收审阅','验收清单','生成主流程和边界验收步骤',1);
         gate('GATE-QA','review','多席源码复核','质量门禁','产品、技术、安全三席并行检查');
       }
-      gate('CKPT-ZIP','release',web?'ZIP 文件完整性验证':'空目录解包与冷启动复验','交付检查点',web?'核对归档内容与 SHA-256 清单':'解压后运行完整测试并验证跨进程持久化');
+      const packageTask=tasks.find(t=>t.node==='release');
+      if(packageTask){
+        tasks.push({id:'GATE-QA',node:'review',title:phase.review?.label||'质量审查',role:'质量门禁',
+          desc:'复核交易或业务规则、实现与测试证据',group:2,deps:packageTask.deps,reqs:[],gate:true,status:status(phase.review)});
+        packageTask.deps=['GATE-QA'];
+      }else gate('CKPT-ZIP','release',web?'ZIP 文件完整性验证':'空目录解包与冷启动复验','交付检查点',web?'核对归档内容与 SHA-256 清单':'解压后运行完整测试并验证跨进程持久化');
       gate('DONE-RELEASE','release',run.delivery_status==='invalid'?'交付包失效':web&&run.delivery_status!=='verified'?'预览源码包':'正式源码包交付','交付终态',run.package?.filename||'校验通过后可下载源码包');
-      if (run.package?.verified) tasks.at(-1).status=run.delivery_status==='invalid'?'failed':web&&run.delivery_status!=='verified'?'waiting_human':'completed';
+      if (run.package?.verified&&phase.release?.status==='completed') tasks.at(-1).status=run.delivery_status==='invalid'?'failed':web&&run.delivery_status!=='verified'?'waiting_human':'completed';
     }
   }
-  return {...schedule(tasks),flow:!!tasks[0]?.flow,groups:tasks[0]?.flow?['需求与编排','实现与验证','审查与发布']:zones};
+  const flow=!!tasks[0]?.flow;
+  let groups=flow?['需求与编排','实现与验证','审查与发布']:zones;
+  if(!flow&&run.variant==='resource'&&tasks.filter(t=>t.group===0).length>3){
+    const client=tasks.find(t=>t.id==='T4'&&t.node==='coding');
+    if(client){
+      client.group=1;
+      groups=['数据与接口','前端与验证','审查与交付'];
+    }
+  }
+  return executionGraph({...schedule(tasks),flow,groups},run,draft);
 }
 
 export const W=310,H=136;
@@ -244,8 +261,8 @@ const paths={
 export const icon = name=>`<svg class="studio-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const statuses={paused:'已暂停',active:'进行中',success:'通过',completed:'已完成',done:'已完成',planned:'待执行',pending:'待执行',ready:'待推进',running:'执行中',failed:'失败',blocked:'阻塞',waiting_human:'待确认',cancelled:'已取消'};
-const label=t=>statuses[t.status]||t.status;
-const tone=t=>['completed','done'].includes(t.status)?'ok':['failed','cancelled'].includes(t.status)?'bad':['running','ready'].includes(t.status)?'now':['waiting_human','paused','blocked'].includes(t.status)?'wait':'idle';
+const label=t=>t.badge||statuses[t.status]||t.status;
+const tone=t=>['completed','done','success'].includes(t.status)?'ok':['failed','cancelled'].includes(t.status)?'bad':['running','ready','returned'].includes(t.status)?'now':['waiting_human','paused','blocked'].includes(t.status)?'wait':'idle';
 const tabs=[['dag','graph','依赖网络'],['gantt','gantt','甘特图'],['design','key','排期推演'],['flow','flow','全流程'],['list','list','任务清单'],];
 const config=new Map();
 let watcher;
@@ -304,6 +321,24 @@ function overview(run,g){
   </div>`;
 }
 
+const signals=[
+  ['live','执行中',t=>t.status==='running'],
+  ['waiting','等上游',t=>t.status==='waiting'],
+  ['blocked','受阻',t=>['failed','cancelled','blocked'].includes(t.status)],
+  ['retry','重试阶段',t=>t.retryAnchor],
+  ['done','完成',t=>tone(t)==='ok']
+];
+function executionBar(g,run,draft){
+  if(run.flow!=='whitebox')return '';
+  if(draft&&!g.flow)return '<div class="nt-pulse">排期推演中，已隐藏实际执行状态。</div>';
+  return `<nav class="nt-pulse" aria-label="按执行状态定位任务">
+    <span>${icon('eye')}${run.replay?'回放快照':'执行追踪'}</span>
+    ${signals.map(([id,title,test])=>{
+      const count=g.ordered.filter(test).length;
+      return `<button data-signal="${id}" ${count?'':'disabled'} title="依次定位${title}的任务"><i></i>${title}<b>${count}</b></button>`;
+    }).join('')}
+  </nav>`;
+}
 export function studioPage(run) {
   const s=settings(run.id+(run.replay?':'+run.version:''));
   const revision=JSON.stringify(run.work_plan);
@@ -323,7 +358,7 @@ export function studioPage(run) {
       <div class="nt-stats">${s.draft&&!g.flow?button('clear','推演中 · 还原'):''}
         ${button('overview','概览','list',!s.hide,'title="切换编排概览"')}</div>
     </div>
-    <div class="nt-workspace"><div class="nt-board">
+    <div class="nt-workspace"><div class="nt-board">${graph?executionBar(g,run,s.draft):''}
     ${s.tab==='design'?designer(g,s):graph?`<div class="nt-surface"><div class="nt-canvas" tabindex="0" aria-label="任务依赖图，拖动画布平移，滚轮缩放"><div class="nt-plane"></div></div>
       <div class="nt-dock">${tools}<div class="nt-zoom">${button('minus','−',null,false,'aria-label="缩小"')}<output></output>${button('plus','+',null,false,'aria-label="放大"')}${button('fit','','fit',false,'title="适应画布" aria-label="适应画布"')}</div></div>
       <svg class="nt-mini" aria-label="导航缩略图"></svg></div>`:
@@ -370,13 +405,20 @@ function table(g,gantt) {
 function details(t,g,run) {
   const phase=run.nodes?.find(p=>p.id===t.node);
   const files=(run.artifacts||[]).filter(a=>a.node===t.node);
-  const agents=(run.agent_runs||[]).filter(a=>a.node===t.node);
+  const agents=t.proof?.history||(run.agent_runs||[]).filter(a=>a.node===t.node);
   const task=run.work_plan?.find(item=>item.id===t.id);
   const guidance=task?.guidance;
   const matched=(run.experience?.items||[]).filter(item=>task?.patterns?.includes(item.key));
   const links=ids=>ids.map(id=>`<button data-task="${g.ordered.indexOf(g.map.get(id))}">${esc(id)}</button>`).join('')||'无';
   return `<header><b>${esc(t.id)}</b><button data-studio="close" aria-label="关闭详情">×</button></header>
     <h2>${esc(t.title)}</h2><span class="nt-state ${tone(t)}">${esc(label(t))}</span>　${esc(t.role)}
+    ${t.proof?`<div class="nt-proof"><strong>${esc(t.proof.stage||'任务')} · ${t.proof.shared?'共同装配 · ':''}${t.proof.attempts?'第 '+t.proof.attempts+' 次执行':'执行依据'}</strong>
+      <p>${esc(t.reason||'暂无独立执行结果')}</p>
+      ${t.roots?`<div>定位源头 ${links(t.roots)}</div>`:''}
+      ${t.proof.calls.length?`<p>模型调用中　${esc(t.proof.calls.map(a=>a.id).join('、'))}</p>`:''}
+      ${t.proof.reused.length?`<p>已复用　${esc(t.proof.reused.map(a=>a.id).join('、'))}</p>`:''}
+      ${t.proof.fixes.map(a=>`<details><summary>返修 · ${esc(a.id)} · ${esc(label(a))}</summary><p>${esc(a.summary)}</p></details>`).join('')}
+      ${!run.replay&&phase?`<button data-team-phase="${esc(t.proof.fixes.at(-1)?.node||t.node)}" data-show-activity>查看团队动态 ↗</button>`:''}</div>`:''}
     <p>${esc(t.desc)}</p>
     ${task?.component_action?`<h3>本版改动</h3><p>${esc(task.component_action)}</p>`:''}
     ${!run.replay&&!g.flow&&!t.gate?`<button class="nt-link" data-tool-view="agents" data-agent-task="${esc(t.id)}">${icon('terminal')} 交给外部 Agent</button>`:''}
@@ -391,7 +433,7 @@ function details(t,g,run) {
       ${(guidance||[]).map((text,i)=>`<details><summary>${esc(seatNames[planRoles[i]]||'任务指导')}</summary><p>${esc(text)}</p></details>`).join('')}
       <button data-team-phase="planning">查看编排协作 ↗</button>`:''}
     ${phase?`<h3>执行节点 · ${esc(phase.code)}</h3><p>${esc(phase.summary||phase.description||phase.title)}</p>
-      <p>状态取自对应执行节点 · ${agents.length} 次操作 · ${files.length} 份产物</p>
+      <p>${agents.length} 次关联操作 · 节点共 ${files.length} 份产物</p>
       ${agents.map(a=>`<details><summary>${esc(a.label)} · ${esc(label(a))}</summary><p>${esc(a.summary)}</p></details>`).join('')}
       ${!run.replay?`<button class="nt-link" data-wb-open-node="${esc(t.node)}" data-wb-tab="artifacts">查看节点产物 ↗</button>`:''}`:''}
     ${t.id==='DONE-RELEASE'&&run.package?.verified&&run.delivery_status!=='invalid'?`<a class="nt-link" href="/api/runs/${encodeURIComponent(run.id)}/package" download>下载 ZIP</a>`:''}`;
@@ -449,13 +491,14 @@ function neighborhood(g,s) {
 
 function card(t,i,s) {
   const sym=t.gate?'box':t.node==='review'?'check':t.group===1?'test':t.role==='核心逻辑'?'box':'grid';
-  return `<button type="button" data-task="${i}" class="nt-card group-${t.group} ${tone(t)} ${t.cp?'critical':''} ${t.gate?'milestone':''} ${s.selected===t.id?'selected':''}" style="left:${t.x}px;top:${t.y}px" title="${esc(t.title)} · 点击查看详情">
+  const signal=t.status==='running'?'live':t.status==='blocked'?'blocked':t.status==='failed'?'failed':'';
+  return `<button type="button" data-task="${i}" data-execution="${signal}" class="nt-card group-${t.group} ${tone(t)} ${t.cp?'critical':''} ${t.gate?'milestone':''} ${s.selected===t.id?'selected':''}" style="left:${t.x}px;top:${t.y}px" title="${esc(t.title)} · ${esc(t.reason||'点击查看详情')}">
     <span class="nt-card-head"><span class="nt-grip">⠿</span><span class="nt-symbol">${icon(sym)}</span>
       <span class="nt-id"><b>${esc(t.id)}</b>${esc(t.role)}</span><span class="nt-state ${tone(t)}">${esc(label(t))}</span></span>
-    <span class="nt-card-info"><strong>${esc(t.title.replace('实现 Requirement 实体与 RequirementBoard 核心','实现需求实体与看板核心'))}</strong><span>${esc(t.desc)}</span></span>
+    <span class="nt-card-info"><strong>${esc(t.title.replace('实现 Requirement 实体与 RequirementBoard 核心','实现需求实体与看板核心'))}</strong><span>${esc((signal||t.status==='waiting')&&t.reason||t.desc)}</span></span>
     <span class="nt-figures"><b>${t.hours?fmt(t.hours)+' h':t.gate?'检查点':t.id}</b>
       ${t.hours&&t.slack>0?`<span>可缓冲 ${fmt(t.slack)} h</span>`:''}
-      <span>${t.cp?'关键任务':t.deps.length? t.deps.length+' 项前置':'起始任务'}</span></span></button>`;
+      <span>${t.retry?'↻ '+(t.proof.fixes.length?t.proof.fixes.length+' 次返修':t.proof.stage+' 第 '+t.proof.attempts+' 次')+' · ':''}${t.cp?'关键任务':t.deps.length? t.deps.length+' 项前置':'起始任务'}</span></span></button>`;
 }
 
 export function mountStudio(host,run,refresh) {
@@ -488,7 +531,7 @@ export function mountStudio(host,run,refresh) {
   };
   const drawEdges=()=>{
     const connected=neighborhood(g,s);
-    const palette={cp:'var(--focus-line)',ok:'var(--quiet)',next:'var(--gate-ink)',idle:'var(--separator)'};
+    const palette={cp:'var(--focus-line)',ok:'var(--quiet)',next:'var(--gate-ink)',idle:'var(--separator)',live:'var(--shell-accent)',blocked:'var(--error-ink)'};
     const defs=Object.entries(palette).map(([id,color])=>`<marker id="line-${id}" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${color}"/></marker>`).join('');
     const lines=[],labels=[],used=[];
     for(const edge of [...g.edges].sort((u,v)=>Number(u.cp)-Number(v.cp))) {
@@ -496,12 +539,13 @@ export function mountStudio(host,run,refresh) {
       const from=boxes.get(a.id),to=boxes.get(b.id);
       if(from===to)continue;
       const on=connected.has(a.id)&&connected.has(b.id);
-      const type=cp?'cp':b.gate?'next':tone(a)==='ok'?'ok':'idle';
+      const type=b.status==='blocked'&&['failed','blocked','cancelled'].includes(a.status)?'blocked':
+        b.status==='running'&&(tone(a)==='ok'||a.status==='returned')?'live':cp?'cp':b.gate?'next':tone(a)==='ok'?'ok':'idle';
       const color=palette[type];
       const slot=a.band===b.band?0:Math.max(-2,Math.min(2,b.deps.indexOf(a.id)-(b.deps.length-1)/2))*13;
       const {d,labelX:x,labelY:y}=route(from,to,slot);
-      lines.push(`<path d="${d}" stroke="${color}" stroke-width="${cp?2.8:1.65}" stroke-dasharray="${type==='next'?'7 4':type==='idle'?'3 5':'none'}" fill="none" opacity="${on?1:0.13}" marker-end="url(#line-${type})"/>`);
-      const text=b.gate?(b.id==='DONE-RELEASE'?'交付':'复验'):'';
+      lines.push(`<path class="edge-${type}" d="${d}" stroke="${color}" stroke-width="${cp?2.8:1.65}" stroke-dasharray="${['next','live','blocked'].includes(type)?'7 4':type==='idle'?'3 5':'none'}" fill="none" opacity="${on?1:0.13}" marker-end="url(#line-${type})"/>`);
+      const text=type==='blocked'?'':b.gate?(b.id==='DONE-RELEASE'?'交付':b.id==='GATE-QA'?'审查':'复验'):'';
       if(text&&on&&!used.some(([u,v])=>Math.abs(u-x)<65&&Math.abs(v-y)<24)) {
         used.push([x,y]);
         labels.push(`<g transform="translate(${x} ${y})"><rect x="-28" y="-10" width="56" height="20" rx="10" fill="white" stroke="${color}" stroke-opacity=".5"/><text text-anchor="middle" y="4" font-size="10.5" fill="${color}">${text}</text></g>`);
@@ -585,12 +629,24 @@ export function mountStudio(host,run,refresh) {
       return;
     }
     const key=b.dataset.studio;
-    if(b.hasAttribute('data-task')){
-      const id=g.ordered[Number(b.dataset.task)].id;
+    if(b.hasAttribute('data-task')||b.dataset.signal){
+      const filter=signals.find(([key])=>key===b.dataset.signal);
+      const matches=filter?g.ordered.filter(filter[2]):[];
+      const id=filter?matches[(matches.findIndex(t=>t.id===s.selected)+1)%matches.length]?.id:g.ordered[Number(b.dataset.task)].id;
+      if(!id)return;
       if(canvas&&s.folded.delete(g.map.get(id).band)){s.view=null;scene();}
-      s.selected=s.selected===id?null:id;
+      const locate=filter||b.closest('.nt-drawer');
+      s.selected=!locate&&s.selected===id?null:id;
       drawDrawer();
-      if(canvas){drawEdges();if(s.focused)fit();}
+      if(canvas){
+        drawEdges();
+        if(locate){
+          const pos=boxes.get(id),k=Math.max(.88,s.view.k);
+          const width=canvas.clientWidth-(overlay()?drawer.parentElement.offsetWidth:0);
+          s.view={k,x:Math.max(170,width/2)-(pos.x+pos.w/2)*k,y:(canvas.clientHeight-65)/2-(pos.y+pos.h/2)*k};
+          transform();
+        }else if(s.focused)fit();
+      }
       return;
     }
     if(b.hasAttribute('data-fold-band')){

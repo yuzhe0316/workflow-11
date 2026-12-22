@@ -1,0 +1,33 @@
+.nt-board{container:network / inline-size}
+.nt-pulse,.nt-pulse>span,.nt-pulse button{display:flex;align-items:center}
+.nt-pulse{flex:none;gap:6px;padding:9px 13px;flex-wrap:wrap;font-size:12px;color:var(--caption);border-bottom:1px solid var(--divider)}
+.nt-pulse>span{gap:6px;font-weight:600;color:var(--heading);padding-right:13px;border-right:1px solid var(--divider)}
+.network-studio .nt-pulse button{border:0;border-radius:6px;padding:6px 8px;gap:6px;font-size:12px;color:var(--body);background:transparent}
+.network-studio .nt-pulse button:disabled{color:var(--caption);cursor:default;opacity:.75}
+.network-studio .nt-pulse button:enabled:hover{background:var(--hover)}
+.nt-pulse b{font:600 12px var(--font-mono);color:var(--heading)}
+.nt-pulse i{height:7px;width:7px;border-radius:50%;background:var(--quiet)}
+.nt-pulse [data-signal=live]:enabled i{background:var(--shell-accent)}
+.nt-pulse [data-signal=blocked]:enabled i{background:var(--error-ink)}
+.nt-pulse [data-signal=done]:enabled i{background:var(--pass-dot)}
+.nt-pulse [data-signal=retry]:enabled i{background:var(--hold-dot)}
+.nt-card[data-execution=live]{border-color:var(--shell-accent);box-shadow:0 0 0 3px var(--focus-wash)}
+.nt-card[data-execution=failed]{border-color:var(--error-ink)}
+.nt-card[data-execution=blocked]{border-color:var(--hold-dot)}
+.nt-card[data-execution=blocked] .nt-card-info>span{color:var(--hold-ink)}
+.nt-card[data-execution=live] .nt-card-info>span{color:var(--focus-ink)}
+.nt-lines rect{fill:var(--shell-surface)}
+.nt-proof{margin-top:14px;padding:12px;background:var(--inset);border-radius:9px;line-height:1.65;font-size:13px;overflow-wrap:anywhere}
+.nt-proof strong{color:var(--heading);font-size:13px}
+.nt-drawer .nt-proof p{margin:5px 0}
+.nt-drawer .nt-proof button{font-size:12px;color:var(--shell-accent);margin:5px 5px 0 0;padding:0;background:none}
+.nt-drawer .nt-proof button:hover{text-decoration:underline}
+@container network (max-width:690px){
+  .nt-pulse>span{display:none}
+  .nt-pulse{padding-inline:7px;gap:2px}
+  .network-studio .nt-pulse button{padding-inline:5px}
+}
+@keyframes network-step{to{stroke-dashoffset:-22}}
+@media(prefers-reduced-motion:no-preference){
+  .nt-lines .edge-live{animation:network-step 1.1s linear infinite}
+}

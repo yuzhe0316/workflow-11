@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const source=readFileSync(new URL('../frontend/insights.js',import.meta.url));
+const stateModule=readFileSync(new URL('../frontend/task-state.js',import.meta.url)).toString('base64');
+const source=Buffer.from(readFileSync(new URL('../frontend/insights.js',import.meta.url),'utf8')
+  .replace('./task-state.js','data:text/javascript;base64,'+stateModule));
 const {schedule,project,layout,teamPage}=await import('data:text/javascript;base64,'+source.toString('base64'));
 
 const fork=[
@@ -51,4 +53,44 @@ assert(!html.includes('<script>'));
 assert(!teamPage({...run,agent_runs:[]}).includes('crew-split'));
 assert(!teamPage({...run,agent_runs:run.agent_runs.map(a=>({...a,actor_id:'one'}))}).includes('crew-split'));
 assert.equal(JSON.stringify(run),original);
+assert.ok(preview.ordered.every(t=>t.badge==='推演'));
+const active=structuredClone(run);
+active.status='running';
+active.nodes=active.phases;
+active.phases.slice(6).forEach(p=>p.status='pending');
+Object.assign(active.nodes[5],{attempt:2,attempt_start:5,status:'running',reused_agent_ids:['M']});
+const record=(role,id,status,node='coding')=>({node,role,id,status});
+active.agent_runs.push(record('markup','M','completed'),record('logic','L','failed'),record('style','S','running'));
+active.agent_receipts=[{node_id:'coding',agent_id:'S',state:'in_flight'}];
+const live=project(active,true);
+assert.equal(live.map.get('markup').badge,'复用待验');
+assert.equal(live.map.get('style').badge,'调用中');
+assert.equal(live.map.get('logic').badge,'待派发');
+assert.equal(live.ordered.filter(t=>t.status==='running').length,1);
+assert.equal(project({...active,replay:true},true).map.get('style').proof.calls.length,0);
+active.nodes[5].status=active.status=active.agent_runs.at(-1).status='failed';
+const failure=project(active,true);
+assert.equal(failure.map.get('style').status,'failed');
+assert.deepEqual(failure.map.get('DONE-RELEASE').roots,['style']);
+assert.equal(failure.map.get('logic').badge,'暂停派发');
+active.nodes[5].status='completed';
+active.nodes[6].status=active.status='running';
+active.agent_runs.push(record('logic','R','running','api_test'));
+assert.equal(project(active,true).map.get('logic').badge,'返修中');
+const market={...run,variant:'resource',work_plan:['T1','B1','B2','T3','T4','T5','T6'].map((id,i,all)=>({
+  id,title:id,depends_on:i?[all[i-1]]:[]
+})),phases:structuredClone(phases),package:{verified:true},delivery_status:'verified'};
+assert.deepEqual(project(market,true).map.get('T6').deps,['GATE-QA']);
+assert.equal(project(market,true).map.get('T6').node,'release');
+assert.equal(project(market,true).map.get('T1').badge,'已装配');
+assert.equal(project({...market,delivery_status:'invalid'},true).map.get('T6').status,'failed');
+market.phases.at(-1).status='pending';
+delete market.package;
+assert.notEqual(project(market,true).map.get('T6').status,'completed');
+market.waiting={node:'review',next:'release'};
+assert.equal(project(market,true).map.get('GATE-QA').status,'waiting_human');
+market.phases.slice(6).forEach(p=>p.status='pending');
+market.phases[5].status=market.status='running';
+market.agent_runs=[record('logic','B','running')];
+assert.equal(project(market,true).ordered.filter(t=>t.status==='running').length,0);
 console.log('OK: CPM, cycle detection, draft isolation, stage layout, gates and multi-agent evidence');

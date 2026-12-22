@@ -2194,7 +2194,8 @@ root.addEventListener('click', event => {
     return;
   }
   if (button.dataset.teamPhase) {
-    if(button.hasAttribute('data-show-result'))state.activity=null;
+    if(button.hasAttribute('data-show-activity'))state.activity={run:run.id,filter:'node'};
+    else if(button.hasAttribute('data-show-result'))state.activity=null;
     else if(state.activity)state.activity.filter='node';
     state.teamPhase=button.dataset.teamPhase==='follow'?null:{run:run.id,node:button.dataset.teamPhase};
     if(state.view!=='team') switchView('team');

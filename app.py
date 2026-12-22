@@ -820,6 +820,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             "/kernel.js": ("kernel.js", "text/javascript; charset=utf-8"),
             # app.js 是 ES module，第 1 行就 import 这个文件；漏了它整页白屏。
             "/insights.js": ("insights.js", "text/javascript; charset=utf-8"),
+            "/task-state.js": ("task-state.js", "text/javascript; charset=utf-8"),
+            "/network.css": ("network.css", "text/css; charset=utf-8"),
             "/agent-access.js": ("agent-access.js", "text/javascript; charset=utf-8"),
             "/agent-icons.svg": ("agent-icons.svg", "image/svg+xml"),
             "/agent-access.css": ("agent-access.css", "text/css; charset=utf-8"),
