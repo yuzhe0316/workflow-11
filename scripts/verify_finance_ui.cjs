@@ -109,7 +109,7 @@ async function verify(raw, output) {
     };
     const pause = async (ms = 1200) => { if (dir) await page.waitForTimeout(ms); };
     const dashboard = async () => {
-      const res = await context.request.get(origin + '/api/dashboard', {maxRedirects:0});
+      const res = await context.request.get(origin + '/api/dashboard', {maxRedirects:0,headers:{'X-Finance-Role':'finance'}});
       ensure(res.status() === 200, '未取得财务明细');
       return res.json();
     };
@@ -128,6 +128,9 @@ async function verify(raw, output) {
     const left = college.budget - sum(approved(before.claims.filter(dept)));
     await page.goto(origin);
     await el('#overview').waitFor();
+    const own=await (await context.request.get(origin+'/api/dashboard',{headers:{'X-Finance-Role':'teacher'}})).json();
+    check(own.claims.length>0&&own.claims.length<before.claims.length&&own.claims.every(c=>c.applicant===request.applicant)
+      &&own.audit.every(a=>own.claims.some(c=>c.id===a.claim_id)), '教师仅读取本人报销和审计明细');
     check(await el('#role').inputValue() === 'teacher' &&
       await metric(1) === '¥' + money(budget - paid) && await metric(2) === '¥' + money(paid) &&
       (await text('#metrics .metric:first-child small')).includes('¥' + money(budget)), '期初预算与已批明细对账');
@@ -136,8 +139,9 @@ async function verify(raw, output) {
     await snapshot('before');
     await pause(1450);
     await click('#newClaim');
-    for (const key of ['title','department','applicant','category']) {
-      if (key === 'title' || key === 'applicant') await el('#' + key).fill(request[key]);
+    ensure(await el('#applicant').inputValue()===request.applicant&&await el('#applicant').isEditable()===false,'模拟身份未锁定');
+    for (const key of ['title','department','category']) {
+      if (key === 'title') await el('#' + key).fill(request[key]);
       else await el('#' + key).selectOption(request[key]);
       await pause(350);
     }
@@ -210,6 +214,11 @@ async function verify(raw, output) {
     const filtered = december.filter(c => c.category === request.category);
     check(await el('#categoryFilter').inputValue() === request.category &&
       await metric(2) === '¥' + money(sum(filtered)), '类别与月份组合筛选');
+    await click('#navLedger');
+    check(await el('#monthFilter').inputValue()==='12' && await el('#categoryFilter').inputValue()===request.category &&
+      await el('#statusFilter').inputValue()==='approved' && (await text('#ledgerCount')).includes('¥'+money(sum(filtered))) &&
+      (await text(row)).includes(money(request.amount)), '组合筛选下钻至已批台账并逐分对账');
+    await click('#navOverview');
     await pause();
     await click('#budgetRows [data-department="engineering"]');
     check(await el('#departmentFilter').inputValue() === request.department &&

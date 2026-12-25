@@ -10,11 +10,12 @@ import sqlite3
 
 
 TODAY = "2026-12-18"
+TEACHER = "沈予安"
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 ASSETS = {"index.html": "text/html", "style.css": "text/css", "app.js": "text/javascript"}
 # 年度预算（分）、样本已批占比（%）、虚构申请人。
 COLLEGES = (
-    ("engineering", "工学院", 124_000_000, 76, ("唐文嘉", "周以宁", "林知秋")),
+    ("engineering", "工学院", 124_000_000, 76, ("唐文嘉", TEACHER, "林知秋")),
     ("science", "理学院", 98_000_000, 69, ("江月白", "杨文竹", "赵青禾")),
     ("business", "经管学院", 84_000_000, 63, ("叶安琪", "许一帆", "谢怀远")),
     ("arts", "人文学院", 71_000_000, 58, ("方雨桐", "白若兰", "俞明泽")),
@@ -102,14 +103,30 @@ def initialize(path):
             seed(conn)
 
 
-def dashboard(path):
+def dashboard(path, role):
+    if role not in ("teacher", "finance"):
+        raise RequestError(403, "请选择有效的模拟身份。")
     with transaction(path) as conn:
-        return {
+        result = {
             "departments": [dict(row) for row in conn.execute("SELECT * FROM departments ORDER BY rowid")],
             "categories": list(TITLES),
-            "claims": [dict(row) for row in conn.execute("SELECT * FROM claims ORDER BY date DESC, id DESC")],
-            "audit": [dict(row) for row in conn.execute("SELECT * FROM audit ORDER BY time DESC, id DESC")],
         }
+        if role == "teacher":
+            result["claims"] = [dict(row) for row in conn.execute(
+                "SELECT * FROM claims WHERE applicant=? ORDER BY date DESC, id DESC", (TEACHER,))]
+            result["audit"] = [dict(row) for row in conn.execute(
+                """SELECT a.* FROM audit a JOIN claims c ON c.id=a.claim_id
+                   WHERE c.applicant=? ORDER BY a.time DESC, a.id DESC""", (TEACHER,))]
+            # 全校预算与本人台账取自同一快照，图表仅接收分组后的金额和笔数。
+            result["totals"] = [dict(row) for row in conn.execute(
+                """SELECT department, category, substr(date,1,7)||'-01' AS date, status,
+                          SUM(amount) AS amount, COUNT(*) AS count
+                   FROM claims GROUP BY department, category, substr(date,1,7), status
+                   ORDER BY department, category, date, status""")]
+        else:
+            result["claims"] = [dict(row) for row in conn.execute("SELECT * FROM claims ORDER BY date DESC, id DESC")]
+            result["audit"] = [dict(row) for row in conn.execute("SELECT * FROM audit ORDER BY time DESC, id DESC")]
+        return result
 
 
 def text(value, label, limit, *, optional=False, multiline=False):
@@ -144,6 +161,8 @@ def change(path, data, claim_id=None):
                 raise RequestError(400, "请仅提交学院、申请人、分类、事项和金额。")
             department = text(data["department"], "学院", 40)
             applicant = text(data["applicant"], "申请人", 30)
+            if applicant != TEACHER:
+                raise RequestError(403, "教师只能以当前模拟身份提交本人报销。")
             category = text(data["category"], "分类", 30)
             title = text(data["title"], "事项", 100)
             amount = data["amount"]
@@ -223,7 +242,10 @@ class Handler(BaseHTTPRequestHandler):
         route = self.path.partition("?")[0]
         if self.command in ("GET", "HEAD"):
             if route == "/api/dashboard":
-                return self._reply(200, dashboard(self.server.database))
+                roles = self.headers.get_all("X-Finance-Role", [])
+                if len(roles) != 1:
+                    raise RequestError(403, "请指定唯一的模拟身份。")
+                return self._reply(200, dashboard(self.server.database, roles[0]))
             name = "index.html" if route == "/" else route.removeprefix("/")
             if name in ASSETS:
                 asset = FRONTEND / name

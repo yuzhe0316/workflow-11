@@ -1,4 +1,4 @@
-"""Recheck a sealed marketplace locally. --codex requests ONE batch of ten handoff notes."""
+"""Recheck a sealed marketplace or campus finance project. --codex requests ONE batch of ten handoff notes."""
 import argparse
 from pathlib import Path
 import sys

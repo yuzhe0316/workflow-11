@@ -40,6 +40,9 @@ def check_preview(engine, run):
     try:
         first, second = open_session(), open_session()
         assert first != second
+        if domain == "finance":
+            assert get(first)[0] == 403
+            headers["X-Finance-Role"] = "finance"
         status, page = get(first)
         assert status == 200, page
         if domain in ("reservation", "marketplace"):
@@ -51,7 +54,7 @@ def check_preview(engine, run):
             assert not get(second)[1]["bookings"]
         if domain == "finance":
             assert manager.request("POST", first+"/claims", headers, {})[0] == 403
-            headers["X-Finance-Role"] = "teacher"
+            headers.replace_header("X-Finance-Role", "teacher")
             assert manager.request("POST", first+"/claims", headers, {})[0] == 400
         assert manager.request("POST", first+"/close", headers, {})[0] == 200
         assert get(first)[0] == 410 and not manager.asset(first, "index.html")

@@ -33,11 +33,13 @@ def receipt(engine, state, api_only):
                 raise ValueError(f"缺少本次本地 CLI 的有效回执 · {stage} / {role}")
             records.append(dict(stage=stage, role=role, agent=item["id"], model=item["model"]))
     return dict(run=state["id"], service="@codex", model=state["model"], reasoning=state.get("reasoning"),
-                domain="exchange", templates=state["architecture"].get("templates", []),
+                domain="finance" if state["variant"]=="finance" else "exchange",
+                templates=(state.get("architecture") or {}).get("templates", []),
                 scope="仅记录合流向本机 CLI 指定的模型和本项目研发调用。需求对话另计，实际计费以服务商为准。",
                 requests=len(rows), cli=sum(r[3] == "cli" for r in rows), roles=records,
                 sources=state["test_summary"]["api"]["source_hash"], spec=state["spec_hash"],
-                limits="本地模拟身份与交易，不提供真实支付和物流。浏览器证据仅覆盖桌面宽度。" if not api_only
+                limits="本地模拟教师与财务，使用虚构数据，不连接真实学校账户或支付。" if state["variant"]=="finance"
+                       else "本地模拟身份与交易，不提供真实支付和物流。浏览器证据仅覆盖桌面宽度。" if not api_only
                        else "仅交付本地模拟交易 API，不提供页面、真实支付和物流。")
 
 

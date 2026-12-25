@@ -7,7 +7,7 @@ FILES = {
     **{f"backend/{name}": ROOT / "workflow/finance" / name for name in ("server.py", "checks.py")},
 }
 REQUIREMENTS = [
-    ("教师报销", "申请按分保存，教师不能审批。越权、无效金额和超出预算的写入必须拒绝。"),
+    ("教师报销", "申请按分保存，模拟教师只能提交和查看本人申请与审计明细，可以看全校汇总，不能审批。越权、无效金额和超出预算的写入必须拒绝。"),
     ("预算与审批", "仅通过后计入支出。重复审批或并发争用不能造成重复扣减或超支。"),
     ("统计与明细", "月度趋势、支出类别和学院预算可下钻，审批后已批和可用金额与明细逐分对账。"),
     ("审计与持久化", "审批和审计在同一事务中。服务重启保留数据，审计写入失败整笔回滚。"),
@@ -29,9 +29,9 @@ FLOW = "教师发起 → 财务审批 → 预算与审计同事务更新 → 图
 API = ["GET /api/dashboard", "POST /api/claims", "POST /api/claims/{id}/decision"]
 CONTROLS = ["教师和财务角色分离", "金额使用整数分", "审批和审计同事务", "图表与明细同源"]
 TESTS = [
-    (["test_origin_role_and_file_boundary", "test_validation_and_atomicity"], ["教师提交后", "超预算", "教师无审批入口"]),
+    (["test_origin_role_and_file_boundary", "test_validation_and_atomicity", "test_teacher_scope"], ["教师提交后", "超预算", "教师无审批入口", "教师仅读取"]),
     (["test_approve_and_audit", "test_reject_and_reason", "test_budget_race", "test_double_approval_race"], ["财务审批仅扣一次预算", "详情余额"]),
-    (["test_seed"], ["趋势图按月", "类别与月份", "学院预算下钻", "审批后全校"]),
+    (["test_seed"], ["趋势图按月", "类别与月份", "组合筛选下钻", "学院预算下钻", "审批后全校"]),
     (["test_reopen_database", "test_approve_and_audit"], ["审计流水", "原始报销单"]),
 ]
 LAUNCHER = "启动财务.cmd"

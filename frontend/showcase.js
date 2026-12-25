@@ -52,7 +52,8 @@ const apiLabels={
   test_delete:'删除记录',test_concurrent:'并发请求',test_summary:'汇总统计',
   test_origin_role_and_file_boundary:'来源、角色与文件边界',test_validation_and_atomicity:'输入校验与事务原子性',
   test_approve_and_audit:'审批与审计记录',test_reject_and_reason:'拒绝与原因',test_budget_race:'预算并发争用',
-  test_double_approval_race:'重复审批拦截',test_seed:'初始数据',test_reopen_database:'数据库重开'
+  test_double_approval_race:'重复审批拦截',test_seed:'初始数据',test_reopen_database:'数据库重开',
+  test_teacher_scope:'教师申请与审计范围隔离'
 };
 const exchangeLabels={...apiLabels,test_buy:'下单与金额锁定',test_cancel:'取消后恢复可售',
   test_catalog:'初始商品清单',test_confirm:'买家确认收货',test_handover:'卖家交付',
@@ -158,6 +159,7 @@ function nodeFacts(run,phase,files){
         if(amounts&&[amounts.before,amounts.after,amounts.claim].every(Number.isSafeInteger)){
           const yuan=cents=>'¥'+(cents/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
           add('审批对账',`支出 ${yuan(amounts.before)} → ${yuan(amounts.after)}，申请 ${yuan(amounts.claim)}`);
+          if(Number.isSafeInteger(amounts.remaining))add('审批后可用预算',yuan(amounts.remaining));
         }
       }
       break;
@@ -168,6 +170,8 @@ function nodeFacts(run,phase,files){
       break;
     case 'release':
       if(pkg?.verified===true){
+        if(run.variant==='finance'&&!run.service_id&&!run.architecture)
+          add('验证方式','本地教学样板 · 接口、浏览器与解压复验，未调用模型审查');
         for(const [name,r] of [['解压后端检查',pkg.cold_start],['解压'+probe+'检查',pkg.cold_probe]]){
           if(r)add(name,(Number.isInteger(r.tests)?r.tests+' 项 · ':'')+checkSummary(r));
         }

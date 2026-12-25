@@ -578,9 +578,9 @@ def deliver(engine, state, solution, reqs, save):
     profile = get_profile(state)
     verify_contract(state, profile)
     guide = delivery_store.guide(state, profile.GUIDE)
-    if getattr(profile, "domain", "") == "exchange" and state.get("service_id") == "@codex":
+    if (profile is finance or getattr(profile, "domain", "") == "exchange") and state.get("service_id") == "@codex":
         from .exchange import receipt
-        record = receipt(engine, state, profile.api_only)
+        record = receipt(engine, state, getattr(profile, "api_only", False))
         engine._artifact(state, stage, "doc", "execution-receipt.json", "本机 Codex 角色调用回执",
                          content.dump(record), f"研发阶段共 {record['cli']} 次本机 CLI 调用，需求对话另计")
     engine._write_file(state, stage, "doc", "solution/README.md", "运行与录屏", guide)

@@ -88,7 +88,7 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
       await p.locator('.crew-steps button').nth(k-1).click();
       await q('[data-result=WB'+String(k).padStart(2,'0')+']').waitFor();
       assert.equal(await p.locator('.handoff-title,.market-shot,.crew-placeholder').count(),0);
-      if(k===7||k===8)assert.equal(await p.locator('.node-checks span').count(),k===7?8:16);
+      if(k===7||k===8)assert.equal(await p.locator('.node-checks span').count(),k===7?9:18);
       if([4,8,10].includes(k))await shot('finance-WB'+k);
     }
     await q('[data-open-market]').click();
@@ -96,7 +96,7 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
     await el('#metrics .metric strong').first().waitFor();
     await el('#newClaim').click();
     await el('#title').fill('验收课题耗材');
-    await el('#applicant').fill('陈老师');
+    assert.equal(await el('#applicant').inputValue(),'沈予安');
     await el('#department').selectOption('engineering');
     await el('#category').selectOption('教学材料');
     await el('#amount').fill('1286.50');
@@ -116,7 +116,7 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
     assert.equal(await row.count(),0);
     assert.equal(await el('body').evaluate(async()=> {
       const key=location.pathname.split('/')[2];
-      const data=await (await fetch('/api/showcase/'+key+'/dashboard')).json();
+      const data=await (await fetch('/api/showcase/'+key+'/dashboard',{headers:{'X-Finance-Role':'finance'}})).json();
       return data.claims.some(c=>c.title==='验收课题耗材');
     }),false);
     await q('[data-exit]').click();

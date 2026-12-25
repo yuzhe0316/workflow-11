@@ -409,7 +409,7 @@ class WhiteboxEngine:
                 state.update(delivery_status="invalid", invalid_reason=str(error))
             if state.get("delivery_status") == "verified":
                 state["verified_memory"] = router.project_memory(state)
-                if (state.get("architecture") or {}).get("domain") == "exchange":
+                if state["variant"] == "finance" or (state.get("architecture") or {}).get("domain") == "exchange":
                     from . import node_outputs
                     state["node_handoffs"] = node_outputs.read(self, state)
         state["resolution"] = stability.resolution(state)

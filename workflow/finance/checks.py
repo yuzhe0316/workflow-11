@@ -16,7 +16,7 @@ import unittest
 
 
 SERVER = Path(__file__).resolve().with_name("server.py")
-FORM = dict(department="engineering", applicant="韩小满", category="教学材料", title="讲义印制", amount=12345)
+FORM = dict(department="engineering", applicant="沈予安", category="教学材料", title="讲义印制", amount=12345)
 APPROVE = {"decision": "approved", "reason": ""}
 
 
@@ -74,8 +74,8 @@ class FinanceChecks(unittest.TestCase):
         self.server = self.enterContext(ExitStack())
         self.port = self.server.enter_context(serve(self.folder))
 
-    def dashboard(self):
-        status, data = request(self.port)
+    def dashboard(self, role="finance"):
+        status, data = request(self.port, role=role)
         self.assertEqual(status, 200)
         return data
 
@@ -116,11 +116,37 @@ class FinanceChecks(unittest.TestCase):
         for role in (None, "finance", "unknown"):
             self.blocked(403, "/api/claims", FORM, role)
         self.blocked(403, "/api/claims", FORM, "teacher", Origin="http://elsewhere.invalid")
-        self.blocked(403, "/api/dashboard", Host="elsewhere.invalid")
+        self.blocked(403, "/api/dashboard", role="teacher", Host="elsewhere.invalid")
         self.blocked(403, "/api/claims/1/decision", APPROVE, "teacher")
         self.assertEqual(before, self.dashboard())
         status, _ = request(self.port, "/api/claims", FORM, "teacher", Origin=f"http://127.0.0.1:{self.port}")
         self.assertEqual(status, 201)
+
+    def test_teacher_scope(self):
+        before = self.dashboard()
+        for role in (None, "unknown", "teacher, finance"):
+            self.blocked(403, "/api/dashboard", role=role)
+        self.blocked(403, "/api/dashboard", role="teacher", **{"x-finance-role": "finance"})
+        self.blocked(403, "/api/claims", {**FORM, "applicant": "唐文嘉"}, "teacher")
+        self.assertEqual(before, self.dashboard())
+        claim = self.submit()
+        self.assertEqual(request(self.port, decision(claim), APPROVE, "finance")[0], 200)
+        full, own = self.dashboard(), self.dashboard("teacher")
+        expected = [c for c in full["claims"] if c["applicant"] == FORM["applicant"]]
+        ids = {c["id"] for c in expected}
+        self.assertIn(claim["id"], ids)
+        self.assertLess(len(ids), len(full["claims"]))
+        self.assertEqual(own["claims"], expected)
+        self.assertEqual(own["audit"], [a for a in full["audit"] if a["claim_id"] in ids])
+        self.assertEqual(set(own), {"claims", "audit", "departments", "categories", "totals"})
+        totals = {}
+        for item in full["claims"]:
+            key = item["department"], item["category"], item["date"][:7] + "-01", item["status"]
+            row = totals.setdefault(key, dict(department=key[0], category=key[1], date=key[2],
+                                              status=key[3], amount=0, count=0))
+            row["amount"] += item["amount"]
+            row["count"] += 1
+        self.assertCountEqual(own["totals"], list(totals.values()))
 
     def test_validation_and_atomicity(self):
         before = self.dashboard()
@@ -200,7 +226,7 @@ class FinanceChecks(unittest.TestCase):
         before = self.dashboard()
         self.server.close()
         with serve(self.folder) as port:
-            self.assertEqual((200, before), request(port))
+            self.assertEqual((200, before), request(port, role="finance"))
             self.assertEqual(request(port, decision(claim), APPROVE, "finance")[0], 409)
 
 

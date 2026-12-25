@@ -33,6 +33,8 @@ const money = cents => (cents / 100).toLocaleString('zh-CN', {minimumFractionDig
 const yuan = cents => '¥' + money(cents);
 const percent = (n, total) => (total ? n / total * 100 : 0).toFixed(1) + '%';
 const sum = rows => rows.reduce((n, c) => n + c.amount, 0);
+const countRows = rows => rows.reduce((n,c) => n + (c.count ?? 1), 0);
+const summaryRows = () => state.data.totals ?? state.data.claims;
 const monthOf = c => Number(c.date.slice(5, 7));
 const number = id => 'BX' + String(id).padStart(6, '0');
 const byId = id => state.data.claims.find(c => c.id === Number(id));
@@ -48,7 +50,7 @@ async function api(path, payload) {
   const config = payload ? {
     method:'POST', headers:{'Content-Type':'application/json', 'X-Finance-Role':$('role').value},
     body:JSON.stringify(payload)
-  } : {cache:'no-store'};
+  } : {cache:'no-store', headers:{'X-Finance-Role':$('role').value}};
   const res = await fetch('/api/' + path, config);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || '操作失败，请重试');
@@ -56,10 +58,12 @@ async function api(path, payload) {
 }
 
 async function load() {
+  const request = state.request = Symbol();
   $('issue').hidden = true;
   $('reload').disabled = true;
   try {
     const data = await api('dashboard');
+    if (request !== state.request) return false;
     const dept = data.departments.map(d => [d.id, d.name]);
     const cats = data.categories.map(c => [c, c]);
     const months = Array.from({length:12}, (_, i) => [i+1, '2026 年 ' + (i+1) + ' 月']);
@@ -76,21 +80,24 @@ async function load() {
     render();
     return true;
   } catch {
+    if (request !== state.request) return false;
     $('issue').hidden = false;
     $('error').textContent = state.data ? '未能同步最新数据，重新读取后可继续操作。' : '未能读取财务数据，请检查服务连接。';
     return false;
   } finally {
-    $('loading').hidden = true;
-    $('reload').disabled = false;
-    $('newClaim').disabled = !$('issue').hidden;
+    if (request === state.request) {
+      $('loading').hidden = true;
+      $('reload').disabled = false;
+      $('newClaim').disabled = !$('issue').hidden;
+    }
   }
 }
 
-function filterClaims({year=false, allCategories=false} = {}) {
+function filterClaims({year=false, allCategories=false, summary=false} = {}) {
   const department = $('departmentFilter').value;
   const category = $('categoryFilter').value;
   const month = Number($('monthFilter').value);
-  return state.data.claims.filter(c =>
+  return (summary ? summaryRows() : state.data.claims).filter(c =>
     (!department || department === c.department) &&
     (year || !month || month === monthOf(c)) &&
     (allCategories || !category || category === c.category));
@@ -99,7 +106,7 @@ function filterClaims({year=false, allCategories=false} = {}) {
 function annual(id) {
   const departments = state.data.departments.filter(d => !id || d.id === id);
   const budget = departments.reduce((n, d) => n + d.budget, 0);
-  const spent = sum(approved(state.data.claims).filter(c => !id || c.department === id));
+  const spent = sum(approved(summaryRows()).filter(c => !id || c.department === id));
   return {budget, spent, left:budget - spent};
 }
 
@@ -109,8 +116,8 @@ function metrics(list) {
   const metric = (label, symbol, value, detail) =>
     `<div class="metric"><span>${icon(symbol)}${label}</span><strong>${value}</strong><small>${detail}</small></div>`;
   $('metrics').innerHTML = metric('年度预算余额', 'wallet', yuan(left), '年度总预算　' + yuan(budget))
-    + metric('已批支出', 'bill', yuan(sum(paid)), '已通过　' + paid.length + ' 笔')
-    + metric('待审金额', 'clock', yuan(sum(queue)), '待审批　' + queue.length + ' 笔')
+    + metric('已批支出', 'bill', yuan(sum(paid)), '已通过　' + countRows(paid) + ' 笔')
+    + metric('待审金额', 'clock', yuan(sum(queue)), '待审批　' + countRows(queue) + ' 笔')
     + metric('年度预算执行率', 'chart', percent(spent, budget), progress(spent, budget));
 }
 
@@ -119,10 +126,10 @@ function progress(spent, budget) {
 }
 
 function trend() {
-  const annualList = filterClaims({year:true});
+  const annualList = filterClaims({year:true,summary:true});
   const months = Array.from({length:12}, (_, i) => {
     const list = annualList.filter(c => state.cumulative ? monthOf(c) <= i+1 : monthOf(c) === i+1);
-    return {paid:sum(approved(list)), waiting:sum(pending(list)), count:approved(list).length};
+    return {paid:sum(approved(list)), waiting:sum(pending(list)), count:countRows(approved(list))};
   });
   const max = Math.max(...months.flatMap(m => [m.paid,m.waiting]));
   const unit = max >= 1000000 ? 1000000 : 100;
@@ -164,11 +171,11 @@ function trend() {
 }
 
 function distribution() {
-  const paid = approved(filterClaims({allCategories:true}));
+  const paid = approved(filterClaims({allCategories:true,summary:true}));
   const total = sum(paid);
   const rows = state.data.categories.map((name, i) => {
     const list = paid.filter(c => c.category === name);
-    return {name, color:palette[i%palette.length], amount:sum(list), count:list.length};
+    return {name, color:palette[i%palette.length], amount:sum(list), count:countRows(list)};
   });
   const selected = $('categoryFilter').value;
   const current = rows.find(r => r.name === selected);
@@ -192,7 +199,7 @@ function distribution() {
         <i style="background:${r.color}"></i>${escapeHTML(r.name)}<b>${percent(r.amount,total)}</b></button>`
     ).join('')}</div>`;
   function focus(row) {
-    $('ringCount').textContent = (row ? row.count : paid.length) + ' 笔';
+    $('ringCount').textContent = (row ? row.count : countRows(paid)) + ' 笔';
     $('ringTitle').textContent = row ? row.name : '已批报销';
     $('categoryChart').querySelectorAll('[data-segment]').forEach(el => {
       el.classList.toggle('faded', !!row && row.name !== el.dataset.segment);
@@ -274,7 +281,7 @@ function ledger() {
   const q = $('search').value.trim().toLowerCase(), s = $('statusFilter').value;
   const rows = filterClaims().filter(c => (!s || s === c.status) &&
     [c.applicant, c.title, number(c.id)].some(x => x.toLowerCase().includes(q))).sort(latest);
-  $('ledgerCount').textContent = `共 ${rows.length} 笔　申请合计　${yuan(sum(rows))}`;
+  $('ledgerCount').textContent = `${isFinance()?'共':'本人'} ${rows.length} 笔　申请合计　${yuan(sum(rows))}`;
   table('entries', rows, ['报销单号','申请日期','报销事由','申请人','学院','费用类型','金额（元）','状态','操作'],
     c => `<tr data-claim-id="${c.id}">
       <td>${number(c.id)}</td><td>${escapeHTML(c.date)}</td><td title="${escapeHTML(c.title)}">${escapeHTML(c.title)}</td>
@@ -307,12 +314,12 @@ function render() {
     else btn.removeAttribute('aria-current');
   }
   if (state.view === 'overview') {
-    const list = filterClaims();
+    const list = filterClaims({summary:true});
     metrics(list);
     trend();
     distribution();
     budgets();
-    waiting(list);
+    waiting(filterClaims());
   } else if (state.view === 'ledger') ledger();
   else audit();
 }
@@ -331,7 +338,15 @@ function role() {
   $('avatar').textContent = isFinance() ? '财' : '教';
   $('newClaim').hidden = isFinance();
   $('reviewQueue').hidden = !isFinance();
-  render();
+  $('queueTitle').textContent = isFinance() ? '待审批' : '我的待审';
+  $('navLedger').lastChild.textContent = isFinance() ? '报销台账' : '我的报销';
+  state.data = null;
+  state.current = null;
+  for (const name of Object.keys(pages)) $(name).hidden = true;
+  for (const id of ['entries','events','queue','claimDetails','badge']) $(id).replaceChildren();
+  $('loading').hidden = false;
+  $('newClaim').disabled = true;
+  load();
 }
 
 function budgetHint(id) {
@@ -457,7 +472,10 @@ document.addEventListener('click', e => {
   const action = button.dataset;
   if ('close' in action) button.closest('dialog').close();
   if (action.view) {
-    clear();
+    if (action.view === 'ledger' && state.view === 'overview') {
+      $('search').value = '';
+      $('statusFilter').value = $('monthFilter').value || $('categoryFilter').value || $('departmentFilter').value ? 'approved' : '';
+    } else if (action.view !== 'ledger') clear();
     navigate(action.view);
   }
   if ('pending' in action) {
@@ -478,4 +496,3 @@ document.addEventListener('click', e => {
   }
 });
 role();
-load();

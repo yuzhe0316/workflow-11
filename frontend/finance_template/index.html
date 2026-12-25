@@ -86,7 +86,7 @@
           <div id="budgetRows"></div>
         </article>
         <article>
-          <div class="panelHead"><h2>待审批</h2><span class="meta" id="queueCount"></span><button data-pending class="link">查看全部<i data-icon="right"></i></button></div>
+          <div class="panelHead"><h2 id="queueTitle">我的待审</h2><span class="meta" id="queueCount"></span><button data-pending class="link">查看全部<i data-icon="right"></i></button></div>
           <div id="queue"></div>
         </article>
       </div>
@@ -120,7 +120,7 @@
         <label>报销事由<input id="title" required maxlength="100" placeholder="填写费用用途，例如实验室耗材采购"></label>
         <div class="fields">
           <label>所属学院<select id="department" required></select></label>
-          <label>申请人<input id="applicant" required maxlength="30" placeholder="填写姓名"></label>
+          <label>申请人 · 模拟教师<input id="applicant" readonly value="沈予安"></label>
         </div>
         <div class="fields">
           <label>费用类型<select id="category" required></select></label>
