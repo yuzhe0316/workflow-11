@@ -53,7 +53,9 @@ def refresh(engine, state, *, receipts=None):
     state.pop("pause", None)
     if budget["pending"]:
         state["pause"] = dict(reason="receipt_pending", message="有请求未收到回执，可能已经计费。请先核对服务商记录。")
-    elif state.get("budget_blocked") and budget.get("stop_reason"):
+    elif state.get("budget_blocked") and budget.get("stop_reason") and not (
+            state["status"]=="ready" and state.get("stage")=="release" and state["variant"] in SPLIT
+            and (state.get("review") or {}).get("verdict")=="pass"):
         state["pause"] = dict(reason="budget_exhausted", message=budget["stop_reason"])
     elif state.get("review_hold"):
         hold = state["review_hold"]

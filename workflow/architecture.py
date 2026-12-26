@@ -19,6 +19,8 @@ build 或 revise 必须额外返回 architecture 对象：
 static_web 是独立 HTML/CSS/JS，可本地交互与存储，纯展示原型也适用。
 仅接口用 rest_api，前后端分离用 split_web。两者可用 Python HTTP 和 SQLite 持久化，
 reservation 支持资源分时预约、防冲突与取消，marketplace 支持唯一商品独占下单与取消。
+预约项目可按用户要求使用圣诞冬日视觉，产品席会从 Taste Mode 检索日历、插画与配色参考。它属于视觉规格，theme 保持省略。
+仅管理预约号源的场景可以按门诊单元和时段建模；不要把记录诊断、处理病历或提供诊疗建议当作预约能力。
 pattern_candidates 只表示有可参考的工程模式。先确认实际业务，不能因模式匹配就声称支持全部功能。
 对上述两类共享服务，使用样例清单时按用户的具体行业生成贴合用途的虚构数据，在 architecture 内另给
 catalog 对象，字段为 title（1 至 32 字的页面标题）、unit（1 至 10 字的资源称谓）及 items（二至十六行，
@@ -30,7 +32,9 @@ catalog 对象，字段为 title（1 至 32 字的页面标题）、unit（1 至
 exchange 用于完整的二手交易平台。用户只说要做二手交易平台时，默认直接 build，选择 split_web、shared、exchange、domain 调研，提供可在本地操作的交易闭环。用户明确仅要交易接口可用 rest_api。仅展示原型按展示需求处理，只有明确仅做预订取消才选 marketplace。
 exchange 提供模拟身份、检索分类、卖家发布、买家独占下单、交付前取消并恢复、卖家交付、买家确认、订单隔离、事务审计和重启持久化。验收按发布、独占与取消、交付与确认、审计持久化四组。仅支持桌面浏览器，brief 必须与原始需求和验收项一致。不得主动增加手机适配、真实支付、物流、聊天、图片上传或注册登录。用户明确要求这些功能时列入 unmet。
 exchange 的 architecture.catalog 格式为 {"title":"闲置市集","categories":["数码","图书"],"items":[["头戴耳机","数码","九成新",9900],["摄影集","图书","无折痕",2800]]}。按需求设计 2 至 8 类和 6 至 10 件各有特色的模拟商品，价格为正整数分，名称不重复，字段用中文和数字，不要网址与特殊符号。不要提供 analytics。
-campus_expense 仅支持前后端分离的经费报销、预算审批与统计。均为本地模拟角色，不连接真实账户。
+campus_expense 支持前后端分离的经费报销、预算审批与统计。新建时由合流检索 Taste Mode 公开目录并冻结界面规格。
+可以增加独立教学登录页面，提供两名模拟教师和一名模拟财务，支持示例口令、登录失败反馈、刷新保留会话与退出。
+只有用户要求增加登录或前版已启用时才启用，保持 campus_expense 与 shared。教学账号不连接真实账户，不支持注册与找回密码。
 registry 用于单类记录的台账管理，可交付带页面的管理系统或只提供业务接口。按实际需求选择记录名称、
 分类选项、状态选项和一个可相加的非负整数及单位。管理员可增改删，只读角色可查，含版本冲突保护、分类汇总和审计。
 registry 必须给 architecture.catalog，格式示例（请按实际业务调整，不可把设备换个标题当图书系统）：
@@ -94,6 +98,27 @@ def route(proposal, request, *, required, message=None, previous=None):
     gaps = memo["unmet"]
     if kind in ("split_web", "rest_api"):
         component_edits.appearance(proposal, memo, gaps)
+        if domain == "reservation" and kind == "split_web":
+            text = message if message is not None else request
+            if any(re.search("圣诞|冬日|Christmas", part, re.I) and not re.search("不需要|不要|去掉|取消|移除", part)
+                   for part in re.split("[，,。；;]", text)):
+                memo.update(season="winter", ui_catalog="taste-mode")
+        if domain == "campus_expense":
+            prior = (previous or {}).get("architecture") or {}
+            text = message if message is not None else request
+            requested = any(re.search(r"登录|登陆|\blogin\b", part, re.I)
+                            and not re.search(r"不接|无需|不要|不需要|不做|不含|不涉及|不提供|不支持|暂不|取消|去掉", part)
+                            for part in re.split(r"[，,。；;\n]", text))
+            if requested or prior.get("finance_login"):
+                memo.update(finance_login=True, ui_catalog="taste-mode")
+            # Only the new user message can reopen a frozen design. A change
+            # of colour alone must keep the original layout and references.
+            if (kind == "split_web" and (previous or {}).get("variant") == "finance"
+                    and message and component_edits.redesign(message)):
+                memo.update(ui_refresh=True, ui_catalog="taste-mode")
+                if memo.get("theme") == previous.get("theme") and not re.search(
+                        r"(?:沿用|保留|不改).{0,5}(?:配色|主题色|主色)", message):
+                    memo.pop("theme", None)
         if message is not None:
             delivery_scope.bind(memo, message, request.removeprefix(message + "\n"))
         if domain == "exchange":

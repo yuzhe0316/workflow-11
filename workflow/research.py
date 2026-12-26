@@ -342,10 +342,15 @@ def validate_decisions(data, report, acceptance):
         links.append(dict(source_id=key, requirement=source["requirement"], decision=notes[key],
                           disposition=disposition, sha256=source["sha256"]))
     trace = data.get("mapping")
-    if (not isinstance(trace, list) or len(trace) != len(acceptance)
-            or any(not isinstance(row, list) or not row or
-                   not all(isinstance(i, str) and re.fullmatch("R[1-4]", i) for i in row) for row in trace)):
-        raise ValueError("用户预期存在未覆盖项，请先调整方案或补充验证。")
+    if not isinstance(trace, list) or len(trace) != len(acceptance):
+        count = len(trace) if isinstance(trace, list) else 0
+        raise ValueError(f"用户预期存在未覆盖项。需要按原顺序关联 {len(acceptance)} 项，产品席返回 {count} 项。")
+    gaps = [f"第{i}项「{str(item)[:55]}」" for i, (item, row) in enumerate(zip(acceptance, trace), 1)
+            if not isinstance(row, list) or not row or
+            not all(isinstance(key, str) and re.fullmatch("R[1-4]", key) for key in row)]
+    if gaps:
+        raise ValueError("用户预期存在未覆盖项。" + "、".join(gaps[:4]) +
+                         f"（共 {len(gaps)} 项）。需补齐实际验收依据并关联 R1–R4。")
     return dict(decisions=notes, reference_links=links, mapping=[dict(expectation=t, contracts=sorted(set(refs)))
                                              for t, refs in zip(acceptance, trace)])
 

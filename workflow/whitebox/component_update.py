@@ -20,7 +20,7 @@ def _hashes(files):
 
 def _features(state):
     architecture = state.get("architecture") or {}
-    return dict(catalog=contracts.digest(architecture.get("catalog")),
+    return dict(ui_design=(state.get("spec") or {}).get("ui_design"), catalog=contracts.digest(architecture.get("catalog")),
                 analytics=architecture.get("analytics"), theme=state.get("theme"), brand=state.get("brand"),
                 storage=state.get("storage_schema"))
 
@@ -31,13 +31,13 @@ def unchanged(previous, variant, architecture):
     Compare the proposed renderer to the registered files, not two model briefs.
     Omit migrations from older storage schemas, even for an otherwise identical UI.
     """
-    if (previous["variant"] != variant or previous.get("storage_schema") != 1
+    if (architecture.get("ui_refresh") or previous["variant"] != variant or previous.get("storage_schema") != 1
             or previous.get("delivery_status") != "verified" or previous.get("status") != "completed"):
         return False
     original = previous.get("architecture") or {}
     # User commitments can change even when a trusted renderer produces identical bytes.
     if any(original.get(k) != architecture.get(k)
-           for k in ("kind", "domain", "data", "roles", "operations", "acceptance")):
+           for k in ("kind", "domain", "data", "roles", "operations", "acceptance","finance_login")):
         return False
     from .split import sources
     candidate = dict(previous, architecture=architecture)
@@ -123,6 +123,8 @@ def plan(state, files):
                   analytics="启用分类占用统计" if features["analytics"] else "移除分类占用统计",
                   storage="启用按版本隔离的本地数据库")
     changes = [label for key,label in labels.items() if features[key] != baseline["features"][key]]
+    if state["architecture"].get("ui_refresh"):
+        changes.append("重新检索 Taste Mode，切换至" + features["ui_design"]["name"])
     if not changed and not removed:
         changes = ["业务源码未变化，仅重新验收"]
     elif not changes:
@@ -166,7 +168,16 @@ def verify(state, files):
         if not state["replan"].get("package"):
             raise contracts.EvidenceError("本版组件计划缺少原始交付包摘要。")
         expected = plan(state, files)
-        if state["spec"].get("component_plan") != expected:
+        frozen = state["spec"].get("component_plan")
+        amendment = state.get("frontend_revision")
+        if amendment and frozen:
+            before, after = amendment["before"], amendment["after"]
+            if (not after or set(before)!=set(after) or not set(after)<=set(frozen["changed"])
+                    or any(p not in ("frontend/app.js","frontend/index.html","frontend/style.css")
+                           or frozen["digests"].get(p)!=before[p] for p in after)):
+                raise contracts.EvidenceError("前端返修超出已冻结的变更范围。")
+            frozen = dict(frozen, digests={**frozen["digests"], **after})
+        if frozen != expected:
             raise contracts.EvidenceError("组件改动范围与冻结规格不符，已停止装配。")
         return expected
     if state["spec"].get("component_plan") is not None or (state.get("component_update") or {}).get("status") in ("planned", "assembled"):

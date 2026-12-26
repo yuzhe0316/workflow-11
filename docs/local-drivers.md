@@ -12,7 +12,8 @@
 | [Claude Code](https://code.claude.com/docs/en/cli-reference) | claude | 使用精简打印模式，关闭工具、外部 MCP 和会话保留。启动合流前设置专用环境变量 HELIU_CLAUDE_API_KEY，仅传给该 CLI。 |
 | Pi | pi | 先在 CLI 登录。使用 PI_CODING_AGENT_DIR 或用户目录的 .pi/agent，关闭扩展、工具、上下文文件和会话保存。 |
 | Gemini CLI | gemini | 启动合流前设置专用环境变量 HELIU_GEMINI_API_KEY，仅传给该 CLI。禁用扩展，通过临时策略拒绝工具请求。 |
-| OpenCode、Cursor、Antigravity、Kimi Code CLI、Hermes Agent | opencode、cursor-agent 或 cursor、agy、kimi、hermes | 发现后可在终端或编辑器中手动使用。自动调用需要另行登记支持下文输入输出约定的适配器。cursor 可能仅是编辑器入口。 |
+| Antigravity | agy | 先在 CLI 或桌面端登录（可运行 `agy login --status` 检查）。使用嵌入式只读无头模式，关闭斜杠命令并禁用所有工具与 MCP。 |
+| OpenCode、Cursor、Kimi Code CLI、Hermes Agent | opencode、cursor-agent 或 cursor、kimi、hermes | 发现后可在终端或编辑器中手动使用。自动调用需要另行登记支持下文输入输出约定的适配器。cursor 可能仅是编辑器入口。 |
 
 发现时只搜索本机 PATH 与常见安装目录的文件，不执行版本探测、读取登录文件或验证授权。工作台进程只能看到启动时继承的环境变量，修改 PATH 后请重启。Windows 优先选 EXE，遇到 npm 的 CMD 启动器只查找已知包入口并使用 node.exe 直接启动，不执行批处理。没有匹配入口时请改用终端。
 

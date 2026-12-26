@@ -32,6 +32,10 @@ def _requirements(text, rules):
 def bind(memo, message, brief):
     """Store classifications, never a second copy of private dialogue in a ZIP."""
     rules = dict(_PRODUCTION)
+    if memo["domain"] == "campus_expense" and memo.get("finance_login"):
+        # Only the local teaching accounts are supported, never institutional SSO or registration.
+        rules["真实认证"] = (r"实名验证|注册登录|真实(?:认证|登录|身份认证)|用户注册|"
+                              r"(?:真实|学校|校园统一|正式|生产|第三方)账号登录|单点登录|统一身份认证")
     if memo["domain"] == "exchange":
         rules.update(_MARKET)
     explicit = _requirements(message, rules)

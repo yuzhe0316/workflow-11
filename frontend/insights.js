@@ -793,6 +793,83 @@ function staticResult(a,passed){
   }
   return {tone:'ok',label:'初检通过'};
 }
+// Draw only the local layout sketch. Evidence comes from the browser receipt below.
+function layoutSketch(layout,finance,winter){
+  if(winter)return `<svg viewBox="0 0 328 180" class="ui-sketch" aria-hidden="true">
+    <rect width="328" height="180" fill="#f7f5ee"/><rect x="9" y="9" width="310" height="49" rx="7" fill="#123f37"/>
+    <path d="M21 28h68m-68 11h103" stroke="#ffefd1" stroke-width="5"/>
+    <path d="M219 51l16 -25 16 25m-7 0 21 -34 21 34m-9 0 15 -21 15 21" fill="#c7ded4"/>
+    <rect x="9" y="66" width="203" height="106" rx="6" fill="white"/><rect x="220" y="66" width="99" height="106" rx="6" fill="white"/>
+    <path d="M231 82h60m-60 12h37m-37 38h78m-78 11h49" stroke="#d7dfd9" stroke-width="5"/>
+    <rect x="230" y="105" width="78" height="15" rx="4" fill="var(--ui-tone)"/>
+    ${Array.from({length:35},(_,i)=>`<rect x="${15+i%7*28}" y="${74+Math.floor(i/7)*19}" width="23" height="14" rx="3" fill="${i===9?'var(--ui-tone)':i===2?'#123f37':'#eaf3ec'}"/>`).join('')}</svg>`;
+  const studio=layout==='studio';
+  const rail=studio?65:54,x=rail+10,w=318-x;
+  const lines=(n,start,step,mark)=>Array.from({length:n},(_,i)=>mark(start+i*step,i)).join('');
+  const overview=finance?`
+    ${lines(4,x,(w+4)/4,pos=>`<rect x="${pos}" y="33" width="${(w-12)/4}" height="30" rx="3" fill="${studio&&pos===x?'#182B50':'#fff'}" stroke="#dde2eb"/>
+      <path d="M${pos+6} 41h18m-18 11h32" stroke="${studio&&pos===x?'#fff':'#707e91'}" stroke-width="3"/>`)}
+    <rect x="${x}" y="70" width="${w}" height="100" rx="4" fill="#fff" stroke="#dde2eb"/>
+    <path d="M${x} 130H318M230 70V170" stroke="#e0e4eb"/>
+    <path d="M${x+9} 119l20 -11 18 6 25 -19 20 9 16 -7 16 4 21 -18" fill="none" stroke="var(--ui-tone)" stroke-width="2.5"/>
+    <circle cx="264" cy="100" r="18" stroke="#dae2ef" stroke-width="7" fill="none"/>
+    <circle cx="264" cy="100" r="18" stroke="var(--ui-tone)" stroke-width="7" stroke-dasharray="68 120" fill="none"/>
+    ${lines(3,141,10,(pos,i)=>`<path d="M${x+9} ${pos}h39m12 0h26M243 ${pos}h35m10 0h20" stroke="#d5dbe6" stroke-width="4"/>
+      <path d="M178 ${pos}h${40-i*9}" stroke="var(--ui-tone)" stroke-width="4"/>`)}`:
+    `<rect x="${x}" y="33" width="${w}" height="137" rx="4" fill="white" stroke="#dde2eb"/>
+     ${lines(6,47,21,pos=>`<path d="M${x+10} ${pos}h64m14 0h32m16 0h34" stroke="#d5dbe6" stroke-width="5"/>
+       <path d="M283 ${pos}h22" stroke="var(--ui-tone)" stroke-width="5"/>`)}`;
+  return `<svg viewBox="0 0 328 180" aria-hidden="true" class="ui-sketch">
+    <rect width="328" height="180" fill="${studio?'#f3f5f8':'#fff'}"/>
+    <rect width="${rail}" height="180" fill="${studio?'#111c30':'#f4f5f7'}"/>
+    <rect x="8" y="10" width="11" height="11" rx="3" fill="var(--ui-tone)"/>
+    <rect x="6" y="33" width="${rail-12}" height="14" rx="3" fill="${studio?'var(--ui-tone)':'#e0e6ee'}"/>
+    ${lines(5,40,19,pos=>`<path d="M12 ${pos}h${rail-26}" stroke="${studio?'#e2e9f5':'#8390a4'}" stroke-width="3"/>`)}
+    <path d="M${x} 16h41" stroke="#26354d" stroke-width="6"/>
+    <rect x="280" y="10" width="38" height="12" rx="3" fill="var(--ui-tone)"/>${overview}</svg>`;
+}
+
+function designPanel(run,phase){
+  const id=phase.id;
+  if(!['meeting','spec','e2e_test'].includes(id))return '';
+  const design=(id==='meeting'?run.meeting:run.spec)?.ui_design;
+  if(!design||!['ledger','studio'].includes(design.layout))return '';
+  const tone=/^#[a-f0-9]{6}$/i.test(design.accent)?String(design.accent):'';
+  const refs=Array.isArray(design.references)?design.references.filter(ref=>typeof ref?.name==='string'):[];
+  const links=refs.map(ref=>{
+    const valid=typeof ref.id==='string'&&/^[a-z0-9-]+$/.test(ref.id)&&ref.url==='https://taste-mode.com/site/'+ref.id+'.md';
+    const title=valid?`<a href="${esc(ref.url)}" target="_blank" rel="noopener noreferrer">${esc(ref.name)} ↗</a>`:esc(ref.name);
+    return `<li><b>${title}</b>${esc(ref.use)}</li>`;
+  }).join('');
+  const facts=[['导航',design.navigation],['字级',design.typography],['图表',design.charts],['表单',design.forms],['反馈',design.feedback]]
+    .filter(([,value])=>value).map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('');
+  const measured=run.test_summary?.e2e?.visual;
+  const checks=measured&&[measured.width,measured.overflow,measured.contrast].every(Number.isFinite);
+  const matched=checks&&tone&&measured.layout===design.layout&&String(measured.accent).toLowerCase()===tone.toLowerCase();
+  const metrics=id!=='e2e_test'?'':checks?
+    `<div class="ui-measures"><b>浏览器实测</b><span>${measured.width} px 视口</span><span>横向溢出 ${measured.overflow} px</span>
+      <span>${design.season==='winter'?'主操作':'侧栏文字'}对比度 ${measured.contrast.toFixed(2)} ∶ 1</span><span>布局与主色${matched?'符合规格':'待核对'}</span></div>`:
+    '<div class="ui-measures">暂无页面实测记录</div>';
+  const heading=id==='meeting'?'界面设计取舍':id==='spec'?'界面设计规格':'界面规格对照';
+  const rail=design.season==='winter'?'#123F37':design.layout==='studio'?'#111C30':'#F8F9FA';
+  const doc=(run.artifacts||[]).find(a=>a.filename==='UI-DESIGN.md');
+  return `<div class="ui-spec" style="--ui-tone:${tone||'var(--focus-line)'}">
+    ${metrics}
+    ${doc&&!run.replay?`<button class="nt-link" data-peek-node="${esc(doc.node)}" data-peek-file="${esc(doc.id)}">查看前端设计规约 ↗</button>`:''}
+    <details data-fold="ui-design-${id}"${id==='spec'?' open':''}>
+      <summary><strong>${heading}</strong><span>${esc(design.name)}</span>
+        ${tone?`<code><i></i>${tone.toUpperCase()}</code>`:''}
+        ${refs.length?`<small>Taste Mode · ${refs.length} 个参考</small>`:''}</summary>
+      <div class="ui-sheet">
+        <div>${layoutSketch(design.layout,run.variant==='finance',design.season==='winter')}
+          <div class="ui-colors"><span>布局示意</span><i title="主色"></i><i style="background:${rail}" title="导航底色"></i><i style="background:#fff" title="内容底色"></i></div>
+        </div>
+        <div>${design.reason?`<p>${esc(design.reason)}</p>`:''}<dl>${facts}</dl></div>
+      </div>
+      ${links?`<div class="ui-sources"><b>设计参考与候选做法</b><small>${esc(design.release)} · 具体实现见交付预览</small><ul>${links}</ul></div>`:''}
+    </details></div>`;
+}
+
 export function teamPage(run,chosen,checkpointHtml="",live={}){
   const scope=live.activity&&({all:'全部操作',issues:'异常记录',live:'进行中的操作',reused:'复用记录'})[live.activityFilter];
   const phases=run.phases,agents=run.agent_runs||[],artifacts=run.artifacts||[];
@@ -904,6 +981,7 @@ export function teamPage(run,chosen,checkpointHtml="",live={}){
       ${retry?`<div class="retry-scope"><b>第 ${esc(retry.attempt)} 次执行</b>
         ${retry.retained.length?`<span>已复用　${roleList(retry.retained)}</span>`:''}
         <span>${retry.dispatched.length?'重新派发　'+roleList(retry.dispatched):'无需重新派发'}</span></div>`:''}`}
+      ${live.activity?'':designPanel(run,active)}
       ${live.activity?live.activity(active,{e:esc,icon,actorName,seatIcons,effortLabel,accessLabel,failedReply}):`<div class="crew-grid ${split?'crew-split':''}">
         <div class="crew-in"><h3>${icon('doc')} ${previous?'上游输入':'初始需求'}</h3>
           <h4>${previous?esc(title(previous)):esc(run.title)}</h4>

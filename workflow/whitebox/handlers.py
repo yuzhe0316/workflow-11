@@ -1103,6 +1103,8 @@ def review(engine, state):
 
 
 def _build_package(engine, state):
+    from . import ui_rules
+    ui_rules.ensure(engine, state)
     workspace = engine._workspace(state)
     solution = workspace / "solution"
     artifacts = workspace / "artifacts"

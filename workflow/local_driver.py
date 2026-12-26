@@ -102,7 +102,7 @@ def _cleanup_group(process):
     return stop
 
 
-# Codex stderr may echo the prompt, credentials, and machine paths. Drain it
+# CLI stderr may echo the prompt, credentials, and machine paths. Drain it
 # continuously and retain only known failure categories, never the raw text.
 _CODEX_FAILURES = (
     ((b"401 unauthorized", b"not logged in", b"refresh token", b"authentication failed",
@@ -124,15 +124,76 @@ _CODEX_FAILURES = (
      "Codex CLI 不支持当前参数。请更新后重新检测本机服务。"),
 )
 
+_ANTIGRAVITY_FAILURES = (
+    ((b"authentication required", b"not logged in", b"not signed in", b"please run agy login",
+      b"unauthenticated", b"401 unauthorized"),
+     "Antigravity 登录已失效或未登录。请在终端运行 agy login 后重试。"),
+    ((b"invalid model selection", b"not recognized as a known model", b"model_not_found",
+      b"unsupported_model", b"model is not available"),
+     "当前 Antigravity 账号无法使用此模型。请填写 default 或运行 agy models 核对模型标识。"),
+    ((b"429", b"rate limit", b"rate_limit", b"usage limit", b"quota", b"resource_exhausted"),
+     "Antigravity 请求受限或额度不足。请运行 agy usage 查看额度，稍后重试。"),
+    ((b"403 forbidden", b"access denied", b"permission denied"),
+     "Antigravity 拒绝了请求。请检查账号权限和网络访问设置。"),
+    ((b"certificate", b"x509", b"unknown authority", b"tls"),
+     "Antigravity 无法验证服务器证书。请检查系统时间、证书与代理设置。"),
+    ((b"connection refused", b"connection reset", b"dial tcp", b"no such host",
+      b"proxy error", b"timed out", b"timeout", b"dns error", b"eof"),
+     "Antigravity 网络连接中断。请检查网络和系统代理是否可用。"),
+    ((b"unknown flag", b"flag provided but not defined", b"unexpected argument"),
+     "Antigravity CLI 不支持当前参数。请更新后重新检测本机服务。"),
+)
 
-def _codex_diagnostics(stream, matches):
+_NATIVE_FAILURE_CONFIG = {
+    "codex": {
+        "table": _CODEX_FAILURES,
+        "timeout_prefix": "Codex",
+        "timeout_hint": "请检查系统代理和 Codex 登录状态后重试。",
+        "exit_error": "Codex CLI 未正常退出。请检查本机登录状态和模型设置。",
+    },
+    "antigravity": {
+        "table": _ANTIGRAVITY_FAILURES,
+        "timeout_prefix": "Antigravity",
+        "timeout_hint": "请检查网络和 Antigravity 登录状态后重试。",
+        "exit_error": "Antigravity CLI 未正常退出。请运行 agy login 检查登录状态和模型设置。",
+    },
+}
+
+
+def _match_diagnostics(buf, matches, table):
+    lowered = buf.lower()
+    for index, (markers, _) in enumerate(table):
+        if any(marker in lowered for marker in markers):
+            matches.add(index)
+
+
+def _diagnostics(stream, matches, table):
     tail = b""
     while chunk := stream.read1(4096):
-        buf = tail + chunk.lower()
-        for index, (markers, _) in enumerate(_CODEX_FAILURES):
-            if any(marker in buf for marker in markers):
-                matches.add(index)
+        buf = tail + chunk
+        _match_diagnostics(buf, matches, table)
         tail = buf[-64:]
+
+
+def _native_failure(native, timeout, timed_out, output, diagnostics):
+    cfg = _NATIVE_FAILURE_CONFIG[native]
+    table = cfg["table"]
+    if not timed_out and native == "antigravity" and output:
+        source = output
+        try:
+            envelope = _json_object(output.decode("utf-8-sig").strip())
+            if isinstance(envelope.get("error"), str):
+                source = envelope["error"].encode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            pass
+        _match_diagnostics(source, diagnostics, table)
+    if timed_out:
+        reason = table[min(diagnostics)][1] if diagnostics else cfg["timeout_hint"]
+        return ProviderError(f"{cfg['timeout_prefix']} 在 {timeout:g} 秒内未完成请求，已超时。{reason}",
+                             reason="transport_unknown")
+    if diagnostics:
+        return ProviderError(table[min(diagnostics)][1])
+    return ProviderError(cfg["exit_error"])
 
 
 _PROJECT_FILES = (
@@ -220,13 +281,15 @@ def _invoke(argv, content, timeout, *, native=None, model=None, reasoning="", pe
             paths.extend(Path(p) for p in os.defpath.split(os.pathsep) if Path(p).is_absolute())
             env["PATH"] = os.pathsep.join(str(p) for p in dict.fromkeys(paths))
         diagnostics = set()
-        stderr = subprocess.PIPE if native == "codex" else subprocess.DEVNULL
+        failure_cfg = _NATIVE_FAILURE_CONFIG.get(native)
+        stderr = subprocess.PIPE if failure_cfg else subprocess.DEVNULL
         with subprocess.Popen(argv, cwd=folder, env=env, shell=False,
                               stdin=stdin, stdout=subprocess.PIPE, stderr=stderr, **opts) as child:
             stop = _cleanup_group(child)
             reader = None
             if child.stderr is not None:
-                reader = threading.Thread(target=_codex_diagnostics, args=(child.stderr, diagnostics), daemon=True)
+                reader = threading.Thread(target=_diagnostics,
+                                          args=(child.stderr, diagnostics, failure_cfg["table"]), daemon=True)
                 reader.start()
             timed_out = threading.Event()
 
@@ -236,6 +299,7 @@ def _invoke(argv, content, timeout, *, native=None, model=None, reasoning="", pe
 
             timer = threading.Timer(timeout, expire)
             timer.start()
+            output = b""
             try:
                 output = child.stdout.read(MAX_RESPONSE_BYTES + 1)
                 if len(output) > MAX_RESPONSE_BYTES:
@@ -248,15 +312,8 @@ def _invoke(argv, content, timeout, *, native=None, model=None, reasoning="", pe
                     stop()
                 if reader:
                     reader.join(timeout=1)
-            if native == "codex" and (timed_out.is_set() or code):
-                if timed_out.is_set():
-                    reason = (_CODEX_FAILURES[min(diagnostics)][1] if diagnostics else
-                              "请检查系统代理和 Codex 登录状态后重试。")
-                    raise ProviderError(f"Codex 在 {timeout:g} 秒内未完成请求，已超时。{reason}",
-                                        reason="transport_unknown")
-                if diagnostics:
-                    raise ProviderError(_CODEX_FAILURES[min(diagnostics)][1])
-                raise ProviderError("Codex CLI 未正常退出。请检查本机登录状态和模型设置。")
+            if failure_cfg and (timed_out.is_set() or code):
+                raise _native_failure(native, timeout, timed_out.is_set(), output, diagnostics)
             if timed_out.is_set():
                 raise ProviderError("本机适配器执行超时。", reason="transport_unknown")
             if code:
@@ -300,6 +357,24 @@ def _answer(raw, *, native=False):
         raise ValueError
     json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
     return result
+
+
+def _antigravity_answer(raw):
+    envelope = _json_object(raw.decode("utf-8-sig").strip())
+    if envelope.get("status") != "SUCCESS":
+        matches = set()
+        err = envelope.get("error")
+        if isinstance(err, str) and err:
+            _match_diagnostics(err.encode("utf-8"), matches, _ANTIGRAVITY_FAILURES)
+        raise ProviderError(_ANTIGRAVITY_FAILURES[min(matches)][1] if matches else
+                            _NATIVE_FAILURE_CONFIG["antigravity"]["exit_error"])
+    structured = envelope.get("structured_output")
+    if isinstance(structured, dict):
+        return _answer(json.dumps(structured, ensure_ascii=False, allow_nan=False).encode("utf-8"), native=True)
+    response = envelope.get("response")
+    if not isinstance(response, str) or not response.strip():
+        raise ValueError
+    return _answer(response.encode("utf-8"), native=True)
 
 
 class LocalDriver:
@@ -356,6 +431,9 @@ class LocalDriver:
                 except ValueError as error:
                     raise ProviderError(str(error)) from None
             timeout = 150 if project or with_references else self.timeout
+            if native == "codex" and payload.get("kind") == "conversation":
+                # Product routing returns the full design brief, catalogue and criteria.
+                timeout = max(timeout, 180)
             if options and project:
                 timeout = 300 if options["permission"] == "structured" else 900
             return _request_attempt("cli", lambda: self._dispatch(allowed["argv"], content, timeout, native, model, options))
@@ -366,7 +444,7 @@ class LocalDriver:
         started = time.monotonic()
         try:
             raw = _invoke(argv, content, timeout, native=native, model=model, **options)
-            data = _answer(raw, native=bool(native))
+            data = _antigravity_answer(raw) if native == "antigravity" else _answer(raw, native=bool(native))
         except (TimeoutError, subprocess.TimeoutExpired):
             raise ProviderError("本机适配器执行超时。", reason="transport_unknown") from None
         except (OSError, subprocess.SubprocessError):

@@ -82,7 +82,8 @@ def _history(engine, state):
                     continue
                 keys = eligible(previous, engine.root)
                 if (previous["variant"] != state["variant"] or
-                        (previous.get("architecture") or {}).get("domain") != (state.get("architecture") or {}).get("domain")):
+                        (state["variant"] != "finance" and (previous.get("architecture") or {}).get("domain")
+                         != (state.get("architecture") or {}).get("domain"))):
                     # API totals do not prove a browser drill-down or vice versa.
                     keys.discard("analysis")
                 if not keys:

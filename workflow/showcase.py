@@ -32,6 +32,7 @@ def _approved_files(run):
 class _Session:
     def __init__(self, files, key):
         self.tmp = TemporaryDirectory(prefix='heliu-preview-')
+        self.finance_cookie = None
         try:
             folder = Path(self.tmp.name)
             db = folder / 'preview.sqlite3'
@@ -59,6 +60,9 @@ class _Session:
         request.command, request.path, request.server = method, '/api/' + route, self.server
         request.headers = Message()
         request.headers['Host'] = '127.0.0.1:0'
+        # This preview is its own in-memory client. Never forward desktop or sibling cookies.
+        if self.finance_cookie:
+            request.headers['Cookie'] = self.finance_cookie
         for name in ('X-User', 'X-Finance-Role'):
             for value in headers.get_all(name, []):
                 request.headers[name] = value
@@ -74,6 +78,9 @@ class _Session:
 
         request.reply = request._reply = capture
         getattr(request, 'do_' + method)()
+        cookie = getattr(request, 'response_cookie', None)
+        if cookie and cookie.startswith("heliu_finance="):
+            self.finance_cookie = cookie.split(";", 1)[0] if "Max-Age=0" not in cookie else None
         return result
 
 

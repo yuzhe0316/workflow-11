@@ -79,6 +79,16 @@ async function verify(raw, output) {
       checks.push(name);
     };
     const assets = ['/', '/index.html', '/style.css', '/app.js', '/api/dashboard'];
+    const login = (await context.request.get(origin+'/',{maxRedirects:0})).text();
+    const hasLogin = (await login).includes('id="loginSubmit"');
+    const auditContext = hasLogin ? await browser.newContext({serviceWorkers:'block'}) : context;
+    let expectingDenial = false;
+    if (hasLogin) {
+      assets.push('/api/session');
+      const signed = await auditContext.request.post(origin+'/api/login',
+        {data:{username:'finance',password:'audit-01'},maxRedirects:0});
+      ensure(signed.ok(),'财务对账身份未就绪');
+    }
     let claimId;
     await context.routeWebSocket(/.*/, socket => { fail('已阻止 WebSocket'); return socket.close(); });
     await context.route(/.*/, async route => {
@@ -86,20 +96,24 @@ async function verify(raw, output) {
       const {origin:site, pathname} = new URL(request.url());
       const allowed = site === origin && (
         request.method() === 'GET' && assets.includes(pathname) ||
-        request.method() === 'POST' && (pathname === '/api/claims' ||
+        request.method() === 'POST' && (hasLogin && ['/api/login','/api/logout'].includes(pathname) || pathname === '/api/claims' ||
           claimId && pathname === '/api/claims/' + claimId + '/decision'));
       if (allowed) {
         // Playwright route handlers do not intercept every hop of a redirect.
         const response = await route.fetch({maxRedirects:0}).catch(() => null);
-        if (response?.ok()) return route.fulfill({response});
+        if (response?.ok() || expectingDenial && pathname==='/api/login' && response?.status()===401) return route.fulfill({response});
       }
       fail(allowed ? '本机财务服务未返回成功响应' : '财务页面发起未授权请求，已阻止');
       return route.abort();
     });
     const page = await context.newPage();
+    const sibling = hasLogin ? await context.newPage() : null;
     context.on('page', popup => { fail('已阻止额外窗口'); popup.close().catch(() => {}); });
     page.on('pageerror', () => fail('财务页面脚本异常'));
-    page.on('console', message => { if (message.type() === 'error') fail('财务页面控制台报错'); });
+    page.on('console', message => {
+      if (message.type() === 'error' && !(message.location().url===origin+'/api/login' && message.text().includes('401')))
+        fail('财务页面控制台报错');
+    });
     page.on('crash', () => fail('财务页面崩溃'));
     page.on('download', () => fail('已阻止下载'));
     const el = selector => page.locator(selector);
@@ -109,7 +123,7 @@ async function verify(raw, output) {
     };
     const pause = async (ms = 1200) => { if (dir) await page.waitForTimeout(ms); };
     const dashboard = async () => {
-      const res = await context.request.get(origin + '/api/dashboard', {maxRedirects:0,headers:{'X-Finance-Role':'finance'}});
+      const res = await auditContext.request.get(origin + '/api/dashboard', {maxRedirects:0,headers:hasLogin?{}:{'X-Finance-Role':'finance'}});
       ensure(res.status() === 200, '未取得财务明细');
       return res.json();
     };
@@ -127,8 +141,72 @@ async function verify(raw, output) {
     const paid = sum(approved(before.claims));
     const left = college.budget - sum(approved(before.claims.filter(dept)));
     await page.goto(origin);
+    const signIn = async user => {
+      await click('.sampleAccount[data-account="'+user+'"]');
+      await click('#loginSubmit');
+      await el('#overview').waitFor();
+      ensure(await el('#role').inputValue()===user,'登录身份不符');
+    };
+    const refresh = await page.locator('html[data-finance-edition="workspace-2"]').count();
+    const capture = async name => {
+      const png = await page.screenshot({fullPage:true, animations:'disabled', timeout:10000});
+      (report.screenshots ||= {})[name] = png.toString('base64');
+    };
+    if (hasLogin) {
+      await el('#login').waitFor();
+      if (refresh) {
+        await el('#samples button').first().waitFor();
+        await capture('sign-in');
+      }
+      await el('#username').fill('teacher');
+      await el('#password').fill('incorrect');
+      expectingDenial=true;
+      await click('#loginSubmit');
+      await el('#loginError').filter({hasText:/\S/}).waitFor();
+      expectingDenial=false;
+      check(await el('#overview').isHidden() && (await context.request.get(origin+'/api/dashboard')).status()===401,
+        '登录会话 · 错误密码不能进入工作台');
+      await signIn('teacher');
+      await page.reload();
+    }
     await el('#overview').waitFor();
-    const own=await (await context.request.get(origin+'/api/dashboard',{headers:{'X-Finance-Role':'teacher'}})).json();
+    const visual = await page.evaluate(() => {
+      const root = document.documentElement, layout = root.dataset.tasteLayout;
+      if (!layout) return null;
+      const color = v => v.match(/\d+/g).slice(0,3).map(Number);
+      const lum = v => color(v).reduce((a,n,i)=>{
+        const c=n/255;
+        return a+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+      },0);
+      const a=lum(getComputedStyle(document.querySelector('aside')).backgroundColor);
+      const b=lum(getComputedStyle(document.querySelector('nav button:not([aria-current])')).color);
+      const css = getComputedStyle(root);
+      return {layout, accent:css.getPropertyValue('--blue').trim(), width:innerWidth,
+        overflow:Math.max(0,root.scrollWidth-root.clientWidth), css:css.getPropertyValue('--heliu-layout').trim(),
+        contrast:Math.round(100*(Math.max(a,b)+.05)/(Math.min(a,b)+.05))/100};
+    });
+    if (visual) {
+      if (refresh) {
+        await el('#metrics .metric').first().waitFor();
+        const geometry = await page.evaluate(() => {
+          const items = [...document.querySelectorAll('#metrics .metric')];
+          const gap = items[1].getBoundingClientRect().left - items[0].getBoundingClientRect().right;
+          return {count:items.length, gap, rail:getComputedStyle(document.querySelector('aside')).backgroundColor};
+        });
+        visual.geometry = geometry;
+        check(geometry.count===4 && (visual.layout==='studio'
+          ? geometry.gap>5 && geometry.rail==='rgb(17, 28, 48)'
+          : geometry.gap<2 && geometry.rail==='rgb(248, 249, 250)'), '界面改版 · 导航底色与指标间距');
+        await capture('workspace');
+      }
+      report.visual=visual;
+      check(!visual.overflow && visual.css===visual.layout && visual.contrast>=4.5, '前端规格 · 布局、导航对比度与横向溢出');
+      await click('#budgetRows [data-department="engineering"]');
+      check((await text('#scopeTotal')).includes(money(college.budget-left)) &&
+        !(await text('#entries')).includes('唐文嘉'), '教师下钻 · 匿名汇总与学院年度已批金额一致');
+      await click('#navOverview');
+    }
+    const own=await (await context.request.get(origin+'/api/dashboard',{headers:hasLogin?{}:{'X-Finance-Role':'teacher'}})).json();
     check(own.claims.length>0&&own.claims.length<before.claims.length&&own.claims.every(c=>c.applicant===request.applicant)
       &&own.audit.every(a=>own.claims.some(c=>c.id===a.claim_id)), '教师仅读取本人报销和审计明细');
     check(await el('#role').inputValue() === 'teacher' &&
@@ -151,7 +229,7 @@ async function verify(raw, output) {
     await click('#submitClaim');
     await el('#formError').filter({hasText:'预算'}).waitFor();
     const rejected = await context.request.post(origin + '/api/claims', {
-      data:{...request, amount:left + 1}, headers:{'X-Finance-Role':'teacher'}, maxRedirects:0
+      data:{...request, amount:left + 1}, headers:hasLogin?{}:{'X-Finance-Role':'teacher'}, maxRedirects:0
     });
     check(rejected.status() === 409 && (await rejected.json()).error.includes('预算') &&
       isDeepStrictEqual(before, await dashboard()), '超预算一分钱前后端拒绝且未入账');
@@ -173,7 +251,34 @@ async function verify(raw, output) {
     check(await el('#approve').isHidden() && await el('#reject').isHidden(), '教师无审批入口');
     await pause(800);
     await click('#closeDetail');
-    await el('#role').selectOption('finance');
+    if (await el('#role option[value="teacher2"]').count()) {
+      if (hasLogin) {
+        await sibling.goto(origin+'/index.html');
+        await sibling.locator('#navLedger').click();
+        await sibling.locator(row).waitFor();
+        await click('#logout');
+        await el('#login').waitFor();
+        check((await context.request.get(origin+'/api/dashboard')).status()===401 &&
+          await el('#entries').textContent()==='', '登录会话 · 退出后清空明细并拒绝读取');
+        await signIn('teacher2');
+        await sibling.locator('#login').waitFor();
+        check((await sibling.locator('#entries').textContent())==='' &&
+          (await sibling.locator('#events').textContent())==='' && await sibling.locator('#ledger').isHidden(),
+          '登录会话 · 首页退出换号后 index.html 同步清除旧台账与审计');
+        await click('#navLedger');
+      } else await el('#role').selectOption('teacher2');
+      await el('#ledger').waitFor();
+      const other = await (await context.request.get(origin+'/api/dashboard',
+        {headers:hasLogin?{}:{'X-Finance-Role':'teacher2'}})).json();
+      check(!await el(row).count() && !(await text('#entries')).includes(request.applicant) &&
+        other.claims.every(c=>c.applicant==='唐文嘉') && other.audit.every(a=>a.claim_id!==claimId),
+        '双教师切换 · 上一位的报销与审计明细均不可见');
+    }
+    if (hasLogin) {
+      await click('#logout');
+      await signIn('finance');
+      await click('#navLedger');
+    } else await el('#role').selectOption('finance');
     await pause(1100);
     await click(row + ' .viewClaim');
     check(await text('#claimDetails .budgetHint b') === '¥' + money(left) &&
@@ -232,6 +337,16 @@ async function verify(raw, output) {
     await pause();
     await click('#closeDetail');
     await click('#navOverview');
+    if (visual) {
+      const throughFebruary=sum(approved(after.claims).filter(c=>Number(c.date.slice(5,7))<=2));
+      await click('[data-mode=cumulative]');
+      await click('[data-month="2"]');
+      check(await metric(2)==='¥'+money(throughFebruary),'累计趋势 · 一至二月合计');
+      await click('#navLedger');
+      check((await text('#ledgerCount')).includes(money(throughFebruary)) &&
+        (await text('#heading')).includes('1 至 2 月'),'累计下钻 · 一至二月逐分对账');
+      await click('#navOverview');
+    }
     await page.mouse.move(5, 5);
     await pause(1800);
     await snapshot('after');

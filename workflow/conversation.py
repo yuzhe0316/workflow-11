@@ -209,6 +209,8 @@ def converse(engine, data, *, desktop=False):
         raise ProviderError("模型未返回完整的对话结果，没有启动项目。请调整描述或更换模型。") from None
     reply = {"answer": answer, "model": response.get("model", model)}
     if intent != "reply":
+        if (architecture or {}).get("kind") == "split_web" and not options.get("previous_id"):
+            architecture["ui_catalog"] = "taste-mode"
         reply["run"] = engine.create_run(title, idea, variant=variant, architecture=architecture, review_policy=policy,
                                          source_id=source_id, revision=revision, **options)
     new_id = reply.get("run", {}).get("id")

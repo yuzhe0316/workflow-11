@@ -32,6 +32,7 @@ _NOTES = {
     "claude": "无工具打印模式。启动服务前需设置 HELIU_CLAUDE_API_KEY，调用可能计费。",
     "pi": "使用本机 Pi 登录，关闭工具、扩展及会话保存。请先试连，调用可能计费。",
     "gemini": "禁用工具与扩展。启动服务前需设置 HELIU_GEMINI_API_KEY，调用可能计费。",
+    "antigravity": "使用本机 Antigravity 登录，关闭工具与斜杠命令。请先试连，调用可能消耗额度。",
 }
 
 
@@ -254,6 +255,19 @@ def prepare(agent, model, folder, *, reasoning="", permission="structured"):
         profile = os.environ.get("PI_CODING_AGENT_DIR") or str(Path.home() / ".pi/agent")
         return ["--no-tools", "--no-extensions", "--no-session", "--no-context-files",
                 *args, "-p"], {"PI_CODING_AGENT_DIR": profile}
+    if agent == "antigravity":
+        settings = Path(folder) / "agy-settings.json"
+        settings.write_text(json.dumps({
+            "agentMode": "",
+            "toolPermission": "strict",
+            "disableSlashCommands": True,
+            "permissions": {
+                "deny": ["command(*)", "unsandboxed(*)", "read_file(*)",
+                         "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
+            },
+        }), encoding="utf-8")
+        return ["--no-server", "--disable-slash-commands", "--settings", str(settings),
+                "--output-format", "json", *args], {}
     if agent not in ("claude", "gemini"):
         raise ProviderError("此 CLI 仅支持在终端中手动使用。")
     setting = f"HELIU_{agent.upper()}_API_KEY"

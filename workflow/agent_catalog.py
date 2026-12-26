@@ -36,7 +36,7 @@ CATALOG = (
          "使用 Cursor 的 Agent CLI。仅有编辑器时可手动打开项目。"),
         ("antigravity", "Antigravity", "agy",
          "https://antigravity.google/docs/getting-started?tab=cli",
-         "安装 Antigravity CLI 后在终端启动交互会话。"),
+         "使用 Antigravity CLI 接入模型服务，或在终端启动交互会话。"),
         ("kimi", "Kimi Code CLI", "kimi",
          "https://github.com/MoonshotAI/kimi-code",
          "使用 Kimi Code CLI 阅读项目，按任务边界修改和验证。"),

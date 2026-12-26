@@ -10,7 +10,21 @@ brand、theme。未要求变动的字段不列入 edits，不要重新起名、�
 移除填 none。品牌简称填 brand（2 至 6 个中文、英文字母或数字）。配色填 theme，资源类可选
 blue、indigo、amber，经费报销可选 blue、indigo、ocean。纯接口不设主题。
 仅调整产品简称按 brand 处理，资源清单标题属于 catalog。超出已支持组件的要求填入 unmet。
+校园经费报销前端支持通过 Taste Mode 重新选型，在细线台账与数据工作台间切换，保留登录与原业务。
+重新选择界面风格时用 build，布局写在 brief，不在 edits 中添加 layout。视觉验收随工作台与统计核验。
 新项目仅在用户指定简称或主题时提供 brand、theme，不要伪造已有项目。"""
+
+
+def redesign(message):
+    for clause in re.split(r"[，,。；;\n]", message):
+        if re.search(r"不要|无需|不必|不需要|不换|不改|保持原|沿用原", clause):
+            continue
+        if re.search(r"(?:更换|换|重新设计|重做|重新选|切换|改为|改成|重选|改版).{0,20}"
+                     r"(?:界面风格|视觉风格|UI风格|UI设计|布局|细线台账|数据工作台|前端界面|前端风格)"
+                     r"|(?:UI风格|界面风格|视觉风格|布局).{0,10}(?:换一种|重新选|改版|重做|重选)",
+                     re.sub(r"\s+", "", clause), re.I):
+            return True
+    return False
 
 
 def resolve(proposal, previous, message):

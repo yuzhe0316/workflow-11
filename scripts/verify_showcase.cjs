@@ -80,6 +80,52 @@ const {_electron}=require('playwright-core'),path=require('node:path'),os=requir
     console.log('PASS desktop V4 retest, V3 vs V4 criteria and V2 theme-only routing');
     return;
   }
+  if(process.env.HELIU_TEST_TASTE){
+    const v=process.env.HELIU_TEST_LOGIN==='1'?2:1;
+    const key='chengzhang-v'+v;
+    await q('[data-recent="'+process.env.HELIU_TEST_TASTE+'"]').click();
+    await q('[data-result=WB10]').waitFor();
+    for(let k=1;k<=10;k++){
+      await p.locator('.crew-steps button').nth(k-1).click();
+      await q('[data-result=WB'+String(k).padStart(2,'0')+']').waitFor();
+      if(k===3){
+        await q('.ui-spec details[open]').waitFor();
+        await q('.ui-spec').scrollIntoViewIfNeeded();
+        assert.ok(await p.locator('.ui-sources li').count()>=2);
+        await q('.ui-spec').screenshot({path:'.taste-skill/'+key+'-design.png'});
+      }
+      if(k===8)assert.match(await q('.ui-measures').innerText(),/符合规格/);
+    }
+    await q('[data-open-market]').click();
+    const frame=p.frameLocator('.case-view iframe'), el=s=>frame.locator(s);
+    if(v===2){
+      await el('#loginSubmit').waitFor();
+      await shot(key+'-login');
+      await el('[data-account=teacher]').click();
+      await el('#loginSubmit').click();
+    }
+    await el('#metrics .metric strong').first().waitFor();
+    await shot(key+'-dashboard');
+    await el('#newClaim').click();
+    await el('#title').fill('合流教学联调');
+    await el('#amount').fill('23.45');
+    await el('#submitClaim').click();
+    const row=el('#entries tr').filter({hasText:'合流教学联调'});
+    await row.locator('.pending').waitFor();
+    if(v===2){
+      await el('#logout').click();
+      await el('[data-account=finance]').click();
+      await el('#loginSubmit').click();
+      await el('#navLedger').click();
+    } else await el('#role').selectOption('finance');
+    await row.locator('.viewClaim').click();
+    await el('#approve').click();
+    await row.locator('.approved').waitFor();
+    await q('[data-exit]').click();
+    assert.deepEqual(errors,[]);
+    console.log('PASS',key,'10 nodes, visible design, measured UI, approval');
+    return;
+  }
   if(process.env.HELIU_TEST_FINANCE){
     await q('[data-recent="'+process.env.HELIU_TEST_FINANCE+'"]').click();
     await q('[data-result=WB10]').waitFor();

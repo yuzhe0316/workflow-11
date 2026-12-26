@@ -14,7 +14,8 @@ import zipfile
 
 from . import api_probe, finance, resource, content, handlers, experience, component_update, delivery_store
 from .. import research, patterns
-from .browser_runner import run_script
+from . import taste, appointment_proof, ui_rules
+from .browser_runner import run_script, record_images
 from ..store import utcnow
 
 OUTPUTS = {"coding": "solution/frontend/index.html solution/frontend/style.css solution/frontend/app.js "
@@ -73,19 +74,48 @@ def sources(state):
     profile = get_profile(state)
     theme = state.get("theme", next(iter(profile.PALETTE)))
     brand = state.get("brand", profile.BRAND)
+    spec = state.get("spec") or {}
+    ui = spec.get("ui_design")
     if profile is not finance:
-        return delivery_store.bind(state, profile.render(brand, theme))
+        files = profile.render(brand, theme)
+        if spec.get("appointment_proof"):
+            appointment_proof.extend(files)
+            if appointment_proof.precise(state):
+                appointment_proof.slot_start(files)
+            if spec.get("confirmation"):
+                appointment_proof.confirmation(files)
+        if ui:
+            taste.apply(files, ui, theme, profile.PALETTE, False)
+        return delivery_store.bind(state, files)
     if theme not in profile.PALETTE or not re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9]{2,6}", brand):
         raise ValueError("产品展示配置无效")
     files = {name: path.read_text(encoding="utf8") for name, path in profile.FILES.items()}
+    if spec.get("finance_revision") in (2, 3):
+        folder = finance.ROOT / "workflow" / ("finance_login" if spec["finance_revision"] == 3 else "finance_v2")
+        for name in ("frontend/index.html","frontend/app.js","backend/checks.py","backend/server.py"):
+            files[name] = (folder / Path(name).name).read_text(encoding="utf8")
+        if spec["finance_revision"] == 3:
+            files["frontend/style.css"] += "\n" + (folder / "login.css").read_text(encoding="utf8")
     files["frontend/index.html"] = files["frontend/index.html"].replace(profile.BRAND, brand)
     files["frontend/style.css"] = files["frontend/style.css"].replace("--blue:#235cf2;", "--blue:" + profile.PALETTE[theme] + ";")
+    if ui:
+        taste.apply(files, ui, theme, profile.PALETTE, True)
     return delivery_store.bind(state, files)
 
 
-def contract(profile):
+def contract(profile, login=False, refresh=False):
     rules = [dict(id=f"R{i}", title=t, acceptance=a, priority="P0", api_assertions=api, browser_assertions=ui)
             for i, ((t, a), (api, ui)) in enumerate(zip(profile.REQUIREMENTS, profile.TESTS, strict=True), 1)]
+    if login and profile is finance:
+        rules[0].update(title="教学登录与教师报销",
+            acceptance="两个教师和一名财务使用教学口令登录。未登录、错误口令与退出后的会话不能访问业务接口。刷新保持会话，跨账号切换隔离明细。"+rules[0]["acceptance"],
+            api_assertions=rules[0]["api_assertions"]+["test_login_and_logout","test_two_teacher_isolation"],
+            browser_assertions=rules[0]["browser_assertions"]+["登录会话","双教师切换"])
+        rules[2].update(acceptance="沿用六学院数据和已冻结的品牌、工作台布局及主色。"+rules[2]["acceptance"],
+                        browser_assertions=rules[2]["browser_assertions"]+["前端规格","累计下钻","教师下钻"])
+    if refresh and profile is finance:
+        rules[2].update(acceptance="保留品牌和六学院数据，从 Taste Mode 重选布局，核对本版冻结主色、导航、指标和截图。"+profile.REQUIREMENTS[2][1],
+                        browser_assertions=rules[2]["browser_assertions"]+["界面改版"])
     if hasattr(profile, "catalog"):
         rules[0]["catalog"] = profile.catalog
     if getattr(profile, "api_only", False):
@@ -102,7 +132,7 @@ def contract(profile):
     return rules
 
 
-def assertions(profile, result, browser):
+def assertions(profile, result, browser, login=False, refresh=False):
     names = result.get("checks", [])
     minimum = (4 if getattr(profile, "api_only", False) else 16) if browser else (8 if profile is finance else 11)
     if browser and profile is finance:
@@ -136,7 +166,7 @@ def assertions(profile, result, browser):
         if Counter(name.partition(" · ")[0] for name in names) != expected:
             raise ValueError("交易检查的实际覆盖范围与冻结规则不符。")
     proof = {}
-    for rule in contract(profile):
+    for rule in contract(profile, login, refresh):
         targets = rule.get("http_assertions", rule["browser_assertions"]) if browser else rule["api_assertions"]
         evidence = []
         for target in targets:
@@ -160,18 +190,30 @@ def validate_source(root, files):
             raise ValueError("工程文件与已审核模板不一致，停止执行 · " + name)
 
 
-def run_backend(root):
-    result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(root / "backend/checks.py")],
-                            cwd=root, timeout=60, capture_output=True,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if result.returncode:
+def run_backend(root, *, restart_audit=False):
+    from ..local_driver import _cleanup_group
+    # The audit suite starts two additional isolated servers. Bound the entire
+    # process tree, including servers inheriting the runner's output handles.
+    timeout = 180 if restart_audit else 60
+    with subprocess.Popen([sys.executable, "-I", "-B", "-X", "utf8", str(root / "backend/checks.py")],
+                          cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=sys.platform != "win32",
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+        stop = _cleanup_group(proc)
+        try:
+            output, errors = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f"接口与数据库回归超过 {timeout} 秒，未取得完整报告。请检查本机服务启动和重启耗时。") from None
+        finally:
+            stop()
+    if proc.returncode:
         # Only surface bounded identifiers. Tracebacks may contain local paths and example data.
-        log = result.stderr.decode("utf8", "replace")
+        log = errors.decode("utf8", "replace")
         failed = list(dict.fromkeys(re.findall(r"^(?:ERROR|FAIL): (test_[a-z0-9_]{1,64})\b", log, re.M)))
         reasons = list(dict.fromkeys(re.findall(r"^([A-Za-z]{1,48}(?:Error|Timeout|Exception)):", log, re.M)))
-        detail = " · ".join(failed[:4] + reasons[:2]) or f"退出码 {result.returncode}"
+        detail = " · ".join(failed[:4] + reasons[:2]) or f"退出码 {proc.returncode}"
         raise ValueError(f"接口与数据库检查未通过（{detail}），请在包内运行 python backend/checks.py 复核。")
-    check = json.loads(result.stdout)
+    check = json.loads(output)
     if check["passed"] is not True or check["tests"] < 8:
         raise ValueError("缺少完整的接口与事务断言。")
     return check
@@ -179,7 +221,7 @@ def run_backend(root):
 
 def exercise(root, profile):
     result = _session(root, profile)
-    if getattr(profile, "api_only", False):
+    if getattr(profile, "api_only", False) or "before_restart" in result:
         return _session(root, profile, result)
     return result
 
@@ -207,12 +249,22 @@ def _session(root, profile, prior=None):
                 return api_probe.exercise(url, profile.domain, root / "ephemeral.sqlite3", prior,
                                           catalog=getattr(profile,"catalog",None),
                                           utilization=getattr(profile,"utilization",False))
+            if prior is not None and "before_restart" in prior:
+                after = appointment_proof.snapshot(url, root, prior["observation"])
+                if after != prior["before_restart"]:
+                    raise ValueError("重启后个人记录、分类占用或审计发生变化。")
+                prior["after_restart"] = after
+                prior["checks"].append("刷新 · 重启前后预约明细与审计逐条对账")
+                prior["tests"] += 1
+                return prior
             script = ("verify_finance_ui.cjs" if profile is finance else
                       "verify_exchange_ui.cjs" if profile.domain == "exchange" else
                       "verify_registry_ui.cjs" if profile.domain == "registry" else "verify_resource_ui.cjs")
             report = run_script(script, url)
             if not report["passed"]:
                 raise ValueError("浏览器验收未通过 · " + report.get("error", "缺少结果"))
+            if report.get("observation", {}).get("parallel"):
+                report["before_restart"] = appointment_proof.snapshot(url, root, report["observation"])
             return report
         except Empty:
             raise ValueError("等待项目服务启动超时") from None
@@ -225,7 +277,18 @@ def _session(root, profile, prior=None):
                     process.kill()
 
 
-def check_project(state, solution, browser=False):
+def capture_evidence(state, report, engine=None):
+    spec = state["spec"]
+    if spec.get("confirmation"):
+        appointment_proof.capture(report, engine, state)
+    if (spec.get("ui_design") or {}).get("edition") == "workspace-2":
+        expected = {"workspace": "财务工作台"}
+        if spec.get("finance_revision") == 3:
+            expected["sign-in"] = "教学登录页"
+        record_images(report, expected, engine, state)
+
+
+def check_project(state, solution, browser=False, *, engine=None):
     files = sources(state)
     validate_source(solution, files)
     with tempfile.TemporaryDirectory(prefix="heliu-check-") as folder:
@@ -234,9 +297,55 @@ def check_project(state, solution, browser=False):
             (root / name).parent.mkdir(exist_ok=True)
             (root / name).write_bytes(data.encode())
         profile = get_profile(state)
-        report = exercise(root, profile) if browser else run_backend(root)
+        report = exercise(root, profile) if browser else run_backend(root, restart_audit=bool(state["spec"].get("appointment_proof")))
+        if browser:
+            capture_evidence(state, report, engine)
+        check_design(state, report, browser)
         return dict(report, source_hash=signature(files), spec_hash=state["spec_hash"],
-                    evidence_by_id=assertions(profile, report, browser))
+                    evidence_by_id=assertions(profile, report, browser, state["spec"].get("finance_revision")==3,
+                                              (state.get("architecture") or {}).get("ui_refresh")))
+
+
+def check_design(state, report, browser):
+    spec = state["spec"]
+    ui = spec.get("ui_design")
+    if spec.get("appointment_proof"):
+        expected = (["检索 · 逐分类核对目录与七天时段", "确认 · 切换日期放弃选择不写入", "取消 · 另一身份在原时段重新预约"]
+                    if browser else ["test_schedule_and_audit"])
+        if (spec["appointment_proof"] != appointment_proof.plan(state["architecture"])
+                or not set(expected).issubset(report["checks"])):
+            raise ValueError("预约验收缺少七日时段、重新预约或审计重启证据。")
+        if appointment_proof.precise(state):
+            added = ["权限 · 刷新期间锁定身份"] if browser else ["test_slot_cutoff", "test_rebook_stale_cancel"]
+            if not set(added).issubset(report["checks"]):
+                raise ValueError("缺少按时段取消、重约隔离或刷新期间的身份锁定证据。")
+        if spec.get("confirmation"):
+            added = ["确认 · 分类位置与时段逐项核对", "占用 · 冲突后自动刷新", "权限 · 两个独立浏览器会话刷新后保持各自身份及记录",
+                     "占用 · 双会话并发一次成功并核对统计差额", "刷新 · 重启前后预约明细与审计逐条对账"] if browser else ["test_parallel_totals"]
+            if not set(added).issubset(report["checks"]):
+                raise ValueError("确认区字段、并发数量或冲突刷新缺少回归记录。")
+    if ui != (state.get("meeting") or {}).get("ui_design"):
+        raise ValueError("界面设计与冻结规格不一致")
+    if browser and ui and ui.get("season")=="winter":
+        visual = report.get("visual") or {}
+        if spec.get("appointment_proof") and not all(visual.get(key) is True for key in ("pine","warm","topIdentity")):
+            raise ValueError("顶部身份栏或冬日主题背景不符合设计要求。")
+        for field, label in (("layout", "布局"), ("accent", "确认按钮背景色")):
+            if visual.get(field) != ui[field]:
+                raise ValueError(f"冬日主题{label}与冻结设计不符。要求 {ui[field]}，实测 {visual.get(field, '缺失')}。")
+        if not visual.get("illustration") or visual.get("overflow")!=0 or visual.get("contrast",0)<4.5:
+            raise ValueError("冬日主题缺少插画、无溢出或按钮对比度证据。")
+    if not ui or state["variant"] != "finance":
+        return
+    for name in spec["identity_checks"]:
+        if browser != name.startswith("test_") and not any(c.startswith(name) for c in report["checks"]):
+            raise ValueError("缺少身份验证证据 · " + name)
+    if browser:
+        result = report.get("visual") or {}
+        if (result.get("layout") != ui["layout"] or result.get("css") != ui["layout"]
+                or result.get("accent") != ui["accent"] or result.get("contrast", 0) < 4.5
+                or result.get("width") != 1440 or result.get("overflow") != 0):
+            raise ValueError("实测工作台与前端规格不一致，检查布局、配色和导航可读性。")
 
 
 def verify_contract(state, profile):
@@ -280,12 +389,15 @@ def _check_evidence(state, profile, files):
     if update and (state.get("component_update") != dict(update, status="assembled")
                    or tests.get("coding") != state["component_update"]):
         raise ValueError("组件装配记录与本版计划不一致，停止验收。")
-    if state["spec"]["requirements"] != contract(profile):
+    login = state["spec"].get("finance_revision")==3
+    refresh = (state.get("architecture") or {}).get("ui_refresh")
+    if state["spec"]["requirements"] != contract(profile, login, refresh):
         raise ValueError("验收标准有变化，请重新冻结规格并复测。")
     for stage in ("api", "e2e"):
         result = tests[stage]
+        check_design(state, result, stage=="e2e")
         if (result.get("source_hash") != expected or result.get("spec_hash") != state["spec_hash"]
-                or result.get("evidence_by_id") != assertions(profile, result, stage == "e2e")):
+                or result.get("evidence_by_id") != assertions(profile, result, stage == "e2e", login, refresh)):
             raise ValueError("验收证据与当前源码或契约不一致。")
 
 
@@ -299,6 +411,54 @@ def arrange(profile, order):
             or any(not set(tasks[i]["depends_on"]) <= set(order[:idx]) for idx, i in enumerate(order))):
         raise ValueError("编排结果缺少任务或违反先决条件。")
     return [tasks[i] for i in order]
+
+
+def frontend_revision(engine, state, failed):
+    """Rewind a verified prefix for a trusted UI fix or a versioned slot-policy repair."""
+    if (failed["id"] != "review" or state.get("frontend_revision") or state.get("package")
+            or state.get("contracts", {}).get("sealed_node") != "e2e_test"
+            or not state.get("spec", {}).get("ui_design")):
+        return None
+    from . import quality, contracts
+    registered = quality.inventory(state, engine._workspace(state))
+    current = sources(state)
+    slot_fix = (state["spec"].get("appointment_proof") and not appointment_proof.precise(state)
+                and not state["spec"].get("component_plan")
+                and "预约开始前" in state["spec"]["appointment_proof"].get("R3", "")
+                and any("R3" in str(item.get("objection")) and "取消" in str(item.get("objection")) for item in
+                        state.get("_seat_notes", {}).get("review", {}).values()))
+    if slot_fix:
+        # No worktree edits or replaced tests may enter via review feedback.
+        validate_source(engine._workspace(state) / "solution", current)
+        original = current["backend/checks.py"]
+        current = sources(dict(state, frontend_revision={"policy":"slot_start"}))
+        if current["backend/checks.py"].replace(appointment_proof.EXTRA, "", 1) != original:
+            raise ValueError("返修只能追加取消边界用例，原有回归检查必须保持一致。")
+    changes = {k:sha256(v.encode()).hexdigest() for k,v in current.items()
+               if registered["solution/"+k]["sha256"] != sha256(v.encode()).hexdigest()}
+    if slot_fix:
+        if set(changes) != {"frontend/app.js", "backend/server.py", "backend/checks.py"}:
+            raise ValueError("预约时限返修超出允许的组件范围。")
+    elif not changes or not set(changes) <= {"frontend/app.js","frontend/index.html","frontend/style.css"}:
+        return None
+    plan = state["spec"].get("component_plan")
+    if plan and not set(changes).issubset(plan["changed"]):
+        return None
+    contracts._replay(state, failed)
+    coding = engine._node(state,"coding")
+    prefix, _ = contracts._replay(state, coding, verified_prefix=True)
+    revision = dict(before={p:registered["solution/"+p]["sha256"] for p in changes}, after=changes,
+                    review=state["contracts"]["chain"], tests=state["test_summary"])
+    if slot_fix:
+        revision["policy"] = "slot_start"
+    state["contracts"] = prefix
+    state["frontend_revision"] = revision
+    component_update.verify(state, current)
+    state.pop("test_summary", None)
+    for name in ("coding", "api_test", "e2e_test", "review"):
+        engine._node(state, name).update(status="pending", error=None, summary="", checks=[], artifact_ids=[], proof={})
+    state.update(status="ready", error=None, stage="coding", node=coding["code"])
+    return revision
 
 
 def backend_revision(engine, state, failed):
@@ -347,10 +507,14 @@ def run_node(engine, state, stage):
     block = next(b for b in state["orchestration"]["blocks"] if stage in b["node_ids"])
     block.update(status="active", started_at=block["started_at"] or utcnow())
     profile = get_profile(state)
-    reqs = contract(profile)
     proposal = state.get("architecture") or {}
     online = bool(state.get("service_id") or proposal)
     api_only = state["variant"] == "rest"
+    login = profile is finance and proposal.get("finance_login") is True
+    refresh = profile is finance and proposal.get("ui_refresh")
+    reqs = contract(profile, login and stage != "meeting", refresh)
+    if stage == "intake" and profile is finance and online:
+        state["experience"] = experience.select(engine, state)
     if stage not in ("intake", "meeting", "spec"):
         research.check_links(state)
 
@@ -367,10 +531,25 @@ def run_node(engine, state, stage):
         def job(role, label):
             payload = dict(kind="web_project", node=stage, seat=role, idea=state["idea"], scope=profile.SCOPE,
                            requirements=reqs, architecture=proposal, **(extra or {}))
+            if stage=="meeting" and role=="product" and appointment_proof.plan(proposal):
+                payload["verification_plan"] = appointment_proof.plan(proposal)
+                payload["verification_plan"]["R2"] += appointment_proof.CONFIRMATION
+            if login and stage=="meeting" and role=="product":
+                payload["requirements"] = contract(profile, True, refresh)
+                payload["identity_scope"] = "R1 教学登录会话验收，R3 绑定本版工作台与六学院数据，按全部验收项依次映射。"
             if stage == "coding" and state["spec"].get("component_plan"):
                 payload["project_files"] = component_update.assigned_files(api_only, role, payload["project_files"])
             prompt = ("你负责" + label + "。应按用户需求和冻结验收项设计。交付范围严格遵照 scope。"
                       "仅返回 JSON，summary 为 200 字内独立建议，不能宣称已运行任何测试。" + instructions)
+            if payload.get("verification_plan"):
+                prompt += ("verification_plan 是各契约的追加必验项，和 requirements 共同用于映射，"
+                           "实际结果在后续执行，当前仅作覆盖计划。逐条核对全部预期，包含设计、审计与解压验证。")
+            if stage=="review" and state["spec"].get("appointment_proof"):
+                prompt += "spec.appointment_proof 为追加必验项。WB10 在本次审查通过后解压重跑，尚未实测，不得宣称已通过。"
+            if stage == "review" and payload.get("version_isolation"):
+                prompt += ("请核对 R4 的 version_isolation。该附加实测由合流独立启动两个版本，"
+                           "使用真实版本标识及各自默认路径，共用临时用户目录，未覆盖个人数据。"
+                           "请与单版本套件区分，依据实测数值和摘要裁决。WB10 在复核通过后另行解压重测。")
             if proposal.get("boundary"):
                 payload["model_brief"] = payload.pop("idea")
                 prompt += ("model_brief 为模型扩写，不能视为用户原话。按 architecture.boundary 确认交付端和限制。"
@@ -400,6 +579,9 @@ def run_node(engine, state, stage):
                     if re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9]{2,6}", brand):
                         result["brand"] = brand
                     result.update(research.validate_decisions(out, state["research"], proposal.get("acceptance", [])))
+                    if payload.get("ui_catalog"):
+                        result["ui_design"] = taste.choose(out.get("ui_design"), payload["ui_catalog"],
+                                                           profile is finance, proposal.get("theme"))
                 if role == "scheduler":
                     arrange(profile, out.get("order", []))
                     result["order"] = out["order"]
@@ -443,6 +625,31 @@ def run_node(engine, state, stage):
             if not report["sufficient"]:
                 raise ValueError("".join(report["gaps"]) + "请检查来源后重试。尚未调用产品设计角色。")
             references = research.briefing(report)
+        parent = (state.get("replan") or {}).get("components", {}).get("features", {})
+        inherited = None if refresh else parent.get("ui_design")
+        catalog = taste.brief(state, proposal, profile.PALETTE) if online and not api_only and not inherited else None
+        design_notes = (taste.PROMPT if catalog else "")
+        extra = dict(references=references)
+        if refresh:
+            if not catalog:
+                raise ValueError("更换界面风格需要可核验的 Taste Mode 目录。")
+            old = parent.get("ui_design") or {}
+            catalog["layouts"] = {k:v for k,v in taste.LAYOUTS.items() if k != old.get("layout")}
+            extra["previous_ui"] = old
+            design_notes += ("本轮用户明确要求重新选型，previous_ui 仅供对照。必须从本轮 ui_catalog.layouts "
+                             "可选键中选择新布局，结合至少两个本轮目录参考说明具体设计取舍。"
+                             "布局、主色和图表样式由浏览器核验，列入统计工作台 R3，登录沿用 R1。")
+        if catalog:
+            extra["ui_catalog"] = catalog
+            if catalog.get("season")=="winter":
+                design_notes += "本项目组合手绘、红色与日历，不声称找到现成圣诞站。采用 composition 的构图，选择相符的参考并说明取舍。"
+        if inherited:
+            extra["previous_ui"] = inherited
+            design_notes += "沿用前版已冻结的界面，保持原有业务。"
+        if profile is finance and (catalog or inherited):
+            design_notes += "支持两位模拟教师分别提交报销和一位财务审批，教师只读自己明细，统计可看全校。"
+            if login:
+                design_notes += "教学账号登录、拒绝无效口令、服务端会话、退出后拒绝访问，归入 R1。"
         advisors = consult([("product", "产品与同类系统调研"), ("architect", "接口与数据"), ("challenger", "异常路径")],
                            "以资料中的操作模式为参考，不照搬其他产品的规则。仅产品席另给 brand（2 至 6 字简称）、"
                            "decisions（对象，每个 references.id 为键，值为对象，action 取 adopt、adapt 或 reject，"
@@ -450,16 +657,26 @@ def run_node(engine, state, stage):
                            "proposal 为本地建议，不能当作原文或功能已实现的证明。"
                            "mapping（二维数组，按 architecture.acceptance 原顺序，每项列出能证明它的契约 ID 如"
                            "[[\"R1\"],[\"R2\",\"R3\"]]，无法覆盖填空数组，禁止虚报）。"
-                           ,
-                           dict(references=references))
+                           + design_notes, extra)
         product = advisors[0] if advisors else {}
-        parent = (state.get("replan") or {}).get("components", {}).get("features", {})
         state["brand"] = proposal.get("brand") or parent.get("brand") or product.get("brand", profile.BRAND)
         theme = proposal.get("theme") or parent.get("theme")
         if theme:
             state["theme"] = theme
         state["meeting"] = dict(advisors=advisors, scope=profile.SCOPE, architecture="JSON HTTP → SQLite" if api_only else "浏览器 → JSON HTTP → SQLite",
                                 workflow=profile.FLOW, decisions=product.get("decisions", {}), mapping=product.get("mapping", []))
+        ui = product.get("ui_design") or inherited
+        if ui:
+            theme = proposal.get("theme") or ui["theme"]
+            state["theme"] = theme
+            state["meeting"]["ui_design"] = dict(ui, theme=theme, accent=ui["accent"] if ui.get("season") else profile.PALETTE[theme])
+            if refresh:
+                state["meeting"]["ui_design"]["edition"] = "workspace-2"
+            if login:
+                state["meeting"]["ui_design"]["forms"] = "教学登录、错误反馈与退出，按会话锁定申请人，校验金额与预算"
+            engine._artifact(state, stage, "doc", "ui-design.json", "Taste Mode · 前端设计规格",
+                             content.dump(dict(design=state["meeting"]["ui_design"], search=state.get("ui_research"),
+                                               inherited=bool(inherited))), ui["name"] + " · " + ui["reason"][:90])
         if online:
             state["meeting"]["reference_links"] = product["reference_links"]
             save("research", dict(**state["research"], decisions=product["decisions"],
@@ -471,11 +688,26 @@ def run_node(engine, state, stage):
                              decisions=state["meeting"]["decisions"])
         if proposal.get("boundary"):
             state["spec"]["boundary"] = proposal["boundary"]
+        if appointment_proof.plan(proposal):
+            state["spec"]["appointment_proof"] = appointment_proof.plan(proposal)
+            state["spec"]["slot_deadline"] = "start"
+            state["spec"]["confirmation"] = appointment_proof.CONFIRMATION
+        if state["meeting"].get("ui_design"):
+            state["spec"]["ui_design"] = state["meeting"]["ui_design"]
+            if profile is finance:
+                state["spec"]["finance_revision"] = 3 if login else 2
+                state["spec"]["identity_checks"] = ["test_two_teacher_isolation", "双教师切换"]
+                if login:
+                    state["spec"]["identity_checks"] += ["test_login_and_logout", "登录会话"]
+                    state["spec"]["api"] = profile.API + ["POST /api/login", "GET /api/session", "POST /api/logout"]
         if "reference_links" in state["meeting"]:
             state["spec"]["reference_links"] = state["meeting"]["reference_links"]
             research.check_links(state)
         if state.get("theme"):
             state["spec"]["theme"] = state["theme"]
+        if state["spec"].get("ui_design"):
+            css = sources(state)["frontend/style.css"]
+            state["spec"]["ui_rules_sha256"] = ui_rules.register(engine, state, stage, css)
         if proposal.get("domain") == "registry":
             from .registry import openapi
             description = openapi(profile, state["brand"])
@@ -518,6 +750,12 @@ def run_node(engine, state, stage):
                  if name != delivery_store.MARKER and (not update or name in update["changed"])}
         locked = state["spec"].get("theme")
         revision = state.get("backend_revision")
+        if state.get("frontend_revision"):
+            changes = state["frontend_revision"]["after"]
+            if any(sha256(current[p].encode()).hexdigest()!=digest for p,digest in changes.items()):
+                raise ValueError("本轮返修组件已改变，请重新核对。")
+            roles = [("logic","前端交互返修复核")] if set(changes)=={"frontend/app.js"} else component_update.seats(False,changes)
+            focus = {k:current[k] for k in changes}
         if revision:
             locked = state["theme"]
             if sha256(current["backend/server.py"].encode()).hexdigest() != revision["after"]:
@@ -536,6 +774,8 @@ def run_node(engine, state, stage):
         for name, data in files.items():
             engine._write_file(state, stage, "code", "solution/" + name, name, data)
         report = dict(files=list(files), theme=state["theme"], recommendations=design, source_hash=signature(files))
+        if state.get("frontend_revision"):
+            report["frontend_revision"] = state["frontend_revision"]
         if revision:
             report["backend_revision"] = revision
         summary = "已装配 API、SQLite 与回归测试" if api_only else "已装配独立前端、API、SQLite 与回归测试"
@@ -548,15 +788,29 @@ def run_node(engine, state, stage):
         save("coding", report, summary)
     elif stage in ("api_test", "e2e_test"):
         browser = stage == "e2e_test"
-        result = check_project(state, solution, browser)
+        result = check_project(state, solution, browser, engine=engine)
         state.setdefault("test_summary", {})["e2e" if browser else "api"] = result
         save("e2e" if browser else "api_test", result, result.get("summary") or f"通过 {result['tests']} 项接口与数据库检查", "test")
     elif stage == "review":
         verify_contract(state, profile)
+        evidence = {}
+        if (refresh and login and state.get("replan", {}).get("package")
+                and engine._load(state["replan"]["parent"]).get("spec", {}).get("finance_revision") == 3):
+            from . import finance_isolation
+            evidence["version_isolation"] = finance_isolation.verify(engine, state)
+        if state["spec"].get("confirmation") or proposal.get("ui_refresh"):
+            evidence["research_records"] = research.briefing(state["research"])
+            evidence["evidence_files"] = [{k:a[k] for k in ("path","sha256","size")}
+                                          for a in state["artifacts"] if a["node"] in ("meeting","spec","e2e_test")]
+            if state["spec"].get("ui_rules_sha256"):
+                evidence["ui_rules"] = (solution.parent / ui_rules.PATH).read_text(encoding="utf8")
         reviews = consult([("product", "需求覆盖"), ("technology", "技术复核"), ("security", "数据边界")],
                           "逐项核实用户预期与证据。另给 verdict，只有本教学范围内无阻塞项时为 pass。"
                           "否则给 block，并在 summary 写明条款编号、位置、复现步骤、预期与实际、可核实的证据。",
-                          dict(tests=state["test_summary"], project_files=sources(state), spec=state["spec"]))
+                          dict(tests=state["test_summary"], project_files=sources(state), spec=state["spec"], **evidence))
+        if "version_isolation" in evidence:
+            engine._artifact(state, stage, "test", "version-isolation.json", "新旧版本启动与独立数据库对账",
+                             content.dump(evidence["version_isolation"]))
         state["review"] = dict(verdict="pass", summary="接口、独立实测和源码摘要一致，验收限教学场景", advice=reviews)
         engine._artifact(state, stage, "review", "defects.json", "未核销缺陷", "[]")
         save("review", state["review"], state["review"]["summary"], "review")
@@ -578,6 +832,11 @@ def deliver(engine, state, solution, reqs, save):
     profile = get_profile(state)
     verify_contract(state, profile)
     guide = delivery_store.guide(state, profile.GUIDE)
+    if appointment_proof.precise(state):
+        guide = guide.replace("预约只能在使用日期之前取消。", "预约时段开始前可取消，按本机时间判断。")
+    if state["spec"].get("finance_revision") == 3:
+        guide += ("\n## 教学登录\n\n在登录页点选示例账号后登录。教师提交报销，退出后选择财务账号审批。"
+                  "本机教学密码公开，切勿输入真实凭据。刷新保留会话，退出后不可读业务数据。\n")
     if (profile is finance or getattr(profile, "domain", "") == "exchange") and state.get("service_id") == "@codex":
         from .exchange import receipt
         record = receipt(engine, state, getattr(profile, "api_only", False))
@@ -616,10 +875,13 @@ def deliver(engine, state, solution, reqs, save):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(archive.read("solution/" + name))
         validate_source(root, rendered)
-        cold = run_backend(root)
+        cold = run_backend(root, restart_audit=bool(state["spec"].get("appointment_proof")))
         assertions(profile, cold, False)
         cold_probe = exercise(root, profile)
+        capture_evidence(state, cold_probe)
         assertions(profile, cold_probe, True)
+        check_design(state, cold, False)
+        check_design(state, cold_probe, True)
         compare_recheck(state["test_summary"], cold, cold_probe)
     state["traceability"]["summary"]["package_verified"] = True
     package.update(verified=True, cold_start=cold, cold_probe=cold_probe)

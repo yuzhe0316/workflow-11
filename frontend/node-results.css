@@ -22,3 +22,35 @@
   padding:10px 14px;border-left:2px solid var(--focus-line);background:var(--hover);
   font-size:13px;color:var(--body);font-variant-numeric:tabular-nums}
 .retry-scope b{color:var(--heading);font-weight:550}
+.ui-spec{margin-block:16px;border-block:1px solid var(--divider);font-size:13px;line-height:1.6;
+  color:var(--body);overflow-wrap:anywhere;container-type:inline-size}
+.ui-spec summary,.ui-measures,.ui-colors,.ui-spec code{display:flex;align-items:center;gap:10px}
+.ui-spec summary{padding:12px 2px;cursor:pointer;list-style:none;flex-wrap:wrap}
+.ui-spec summary::before{content:'';width:6px;height:6px;margin-right:3px;
+  border:solid var(--secondary);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.ui-spec details[open]>summary::before{transform:rotate(45deg) translateY(-2px)}
+.ui-spec summary:hover strong,.ui-sources a{color:var(--focus-ink)}
+.ui-spec summary strong{font-weight:600;font-size:14px;color:var(--heading)}
+.ui-spec summary small{margin-left:auto}
+.ui-spec small,.ui-spec code,.ui-colors{font-size:12px;color:var(--caption)}
+.ui-spec code{gap:5px;font-family:Consolas,monospace}
+.ui-spec i{width:13px;height:13px;border-radius:4px;background:var(--ui-tone);box-shadow:inset 0 0 0 1px #0002}
+.ui-sheet{display:grid;grid-template-columns:minmax(205px,30%) minmax(0,1fr);gap:24px;padding:5px 0 14px}
+.ui-sketch{display:block;width:100%;border:1px solid var(--divider);border-radius:7px}
+.ui-colors{margin-top:7px;gap:5px}
+.ui-colors span{margin-right:auto}
+.ui-sheet p{margin:0 0 10px;color:var(--heading);font-weight:550}
+.ui-sheet dl{display:grid;gap:5px;margin:0}
+.ui-sheet dl div{display:grid;grid-template-columns:3.2em minmax(0,1fr)}
+.ui-sheet dt,.ui-sources li{color:var(--secondary)}
+.ui-sheet dd{margin:0}
+.ui-sources{padding:11px 0 14px;border-top:1px dashed var(--divider)}
+.ui-sources small{margin-left:12px;font-family:Consolas,monospace}
+.ui-sources ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:10px 22px;list-style:none;margin:5px 0 0;padding:0}
+.ui-sources li b{margin-right:9px;font-weight:550}
+.ui-sources a{text-underline-offset:3px}
+.ui-measures{padding:11px 0;border-bottom:1px dashed var(--divider);flex-wrap:wrap;gap:4px 20px;font-variant-numeric:tabular-nums}
+@container (max-width:640px){
+  .ui-sheet{grid-template-columns:1fr;gap:12px}
+  .ui-sheet>div:first-child{max-width:300px}
+}

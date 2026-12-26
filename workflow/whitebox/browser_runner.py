@@ -1,5 +1,6 @@
 """Only run the pinned verifier against an isolated copy of the sealed bytes."""
 from hashlib import sha256
+import base64
 import io
 import json
 import os
@@ -12,6 +13,19 @@ import zipfile
 
 from .browser_evidence import evaluate_report
 from ..store import utcnow
+
+
+def record_images(report, expected, engine=None, state=None):
+    images = report.pop("screenshots", {})
+    if not isinstance(images, dict) or set(images) != set(expected):
+        raise ValueError("实测截图与验收范围不符，需核对" + "、".join(expected.values()))
+    for key, title in expected.items():
+        data = base64.b64decode(images[key], validate=True)
+        if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) > 4_000_000:
+            raise ValueError("浏览器截图无效。")
+        report.setdefault("screenshot_hashes", {})[key] = sha256(data).hexdigest()
+        if engine is not None:
+            engine._artifact(state, "e2e_test", "test", key+".png", "浏览器实测 · "+title, data)
 
 
 def run_script(script, target):

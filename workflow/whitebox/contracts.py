@@ -126,7 +126,10 @@ def _record(state, node, receipt, sources, origin):
         if path.startswith("solution/") and (a["kind"] == "code" or path.endswith(".py")):
             test = path.startswith("solution/tests/") or path == "solution/backend/checks.py"
             if test and path in sources and sources[path]["sha256"] != a["sha256"]:
-                raise EvidenceError("禁止返修时改写已冻结的测试 · " + path)
+                from .appointment_proof import preserves_suite
+                if (stage != "coding" or path != "solution/backend/checks.py" or
+                        not preserves_suite(state, sources[path]["sha256"], a["sha256"])):
+                    raise EvidenceError("禁止返修时改写已冻结的测试 · " + path)
             sources[path] = {key: a[key] for key in ("id", "path", "sha256")}
     revision = digest({k: v["sha256"] for k, v in sources.items()}) if sources else None
     agents = [(r["id"], r.get("actor_id"), r["role"]) for r in state.get("agent_runs", [])
@@ -140,7 +143,7 @@ def _record(state, node, receipt, sources, origin):
     return dict(input=inputs, output=outputs, consistency=consistent, origin=origin, revision=revision)
 
 
-def _replay(state, node):
+def _replay(state, node, *, verified_prefix=False):
     """Rebuild from completed stages only. A failed repair may have a new draft."""
     receipt = dict(version=1, layers=[], trace=[], chain=None, sources=[], revision=None, package_sha256=None)
     sources = {}
@@ -163,7 +166,7 @@ def _replay(state, node):
             # Restored or inherited runs have no original receipt. Label the
             # reconstructed checkpoint without fabricating a fresh test run.
             prior.setdefault("proof", {}).update(contract=current, passed=True)
-    if previous and receipt != previous:
+    if previous and receipt != previous and not verified_prefix:
         # A shutdown between gate.checked and node.completed may leave the
         # receipt for the just-interrupted attempt ahead of the cursor.
         if not (node.get("attempt", 0) > 1 and previous.get("sealed_node") == node["id"]):

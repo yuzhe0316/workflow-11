@@ -125,7 +125,7 @@ export async function mountWorkspace(host,ctx){
       <p class="cw-tip">连接测试会发送一条短请求，服务方可能计费。更换地址时需要重新填写密钥。</p></section>`;
   }
   function candidateRow(item){
-    const brand=/^native-(codex|claude|gemini|pi)-/.exec(item.driver)?.[1];
+    const brand=/^native-(codex|claude|gemini|pi|antigravity)-/.exec(item.driver)?.[1];
     const mark=brand?`<svg aria-hidden="true" width="22" height="22"><use href="/agent-icons.svg#${brand}"></use></svg>`:
       icon(({cli:'terminal',env:'key',local:'box'})[item.kind]||'flow');
     const status=item.registered?tag('已接入','info'):item.available?tag('未试连',false):tag('需配置','wait');

@@ -586,6 +586,7 @@ class WhiteboxEngine:
                 if state["variant"] in GENERATED and node["id"] == "planning":
                     router.record_plan(state)
                 quality.seal(state, node, workspace, start)
+                state.pop("budget_blocked", None)
                 state.pop("failure_signature", None)
                 state.pop("_failure_groups", None)
                 state.pop("retry_progress", None)
@@ -793,6 +794,15 @@ class WhiteboxEngine:
                 if state.get("variant") == "custom" and failed["id"] == "review" and note.strip():
                     from .custom import record_observation
                     record_observation(self, state, note.strip())
+                if state.get("variant") in SPLIT and failed["id"] == "review" and note.strip():
+                    from .split import frontend_revision
+                    revision = frontend_revision(self, state, failed)
+                    if revision:
+                        label = "预约时限组件" if revision.get("policy")=="slot_start" else "前端组件"
+                        self._append(state, "node.started", label + "已修订，保留原审查并重跑接口与浏览器验证", {
+                            "node_id":"coding", "retry":True, "files":list(revision["after"]),
+                        }, command_id=command_id, action=canonical)
+                        return self.step(run_id)
                 if state.get("variant") in SPLIT and failed["id"] == "api_test":
                     from .split import backend_revision
                     revision = backend_revision(self, state, failed)
@@ -1371,7 +1381,7 @@ class WhiteboxEngine:
             )
         target = workspace / normalized
         target.parent.mkdir(parents=True, exist_ok=True)
-        encoded = text.encode("utf-8")
+        encoded = text if isinstance(text, bytes) else text.encode("utf-8")
         if target.is_file():
             old = next((a for a in reversed(state["artifacts"]) if a["path"] == normalized), None)
             if old and old["sha256"] != sha256(encoded).hexdigest():

@@ -4,7 +4,7 @@
 
 [后续改进计划书](docs/iteration-plan.md)
 
-当前源码为 **1.9.4**。从[任务网络](docs/desktop.md#任务网络与执行追踪)定位受阻任务，沿依赖关系找到失败源头。点「查看团队动态」可核对各角色的请求时段、并行情况、失败后的处理和成果复用。
+当前桌面构建为 **1.9.4+finance.2**。[下载 Windows 桌面版和两个教学项目](https://github.com/yuzhe0316/workflow-11/releases/latest)。从[任务网络](docs/desktop.md#任务网络与执行追踪)定位受阻任务，沿依赖关系找到失败源头。点「查看团队动态」可核对各角色的请求时段、并行情况、失败后的处理和成果复用。
 
 在对话中可以[添加 Word 文档、截图或引用项目产物](docs/desktop.md#对话附件与引用)。在项目协作台可[逐节点查看成果](docs/desktop.md#节点成果与交付预览)，核对任务依赖、验收证据和版本差异。继续开发时，支持[按改动范围分派编码角色](docs/desktop.md#按改动范围分派)。迭代中断时可查看[哪些角色需要重试、如何找回已验收版](docs/desktop.md#失败后的版本保护)。通过核验的本地前后端项目可直接打开交付物。新项目可以查看[为什么选择这个模板](docs/desktop.md#产品调研与选型)，从同类产品资料追踪到方案、任务和验收条款。在合流中选本机 Codex 后输入「我想做一个二手交易平台」，可走[商品发布到收货的本地交易流程](docs/desktop.md#二手交易平台)。[最终目标准则](docs/iteration-plan.md#最终目标准则)列出各阶段验收条件和本机实跑记录。
 
@@ -17,6 +17,18 @@
 完整解压对应版本的 Windows x64 ZIP，双击文件夹中的 `Heliu.exe` 即可使用。应用内置本机服务、Python 和 JavaScript 检查环境。按 `Ctrl+,` 打开「API 服务 → 本机发现」，核对 Codex 模型或本机服务后点「接入服务」。检测和接入不发送模型请求，试连和实际执行可能计费。
 
 [桌面版安装、项目迁移和快捷键](docs/desktop.md) · [本机发现说明](docs/workspace.md#本机发现)
+
+## 两个通过合流验收的项目
+
+两个项目均使用虚构数据，限本机教学演示。解压项目包后进入 `solution`，按其中的 README 准备 Python 并运行启动脚本。前端设计规约、选型依据和实测记录在 `artifacts` 中。
+
+**澄账 · 校园财务 V3** 从 V2 继续，在 Taste Mode 目录重新选取参考，将浅色台账改为靛紫数据工作台。[教学登录页](docs/screenshots/deliveries/sign-in.png)支持切换示例账号。验收覆盖报销权限、审批、预算对账、图表下钻和新旧版本数据隔离。解压后通过 11 项后端和 27 项浏览器检查。
+
+![澄账 V3 财务工作台实测](docs/screenshots/deliveries/workspace.png)
+
+**雪松 · 医院门诊管理系统 V3** 采用冬日预约界面。可筛选门诊和时段，核对预约信息，检查不同模拟身份的记录。解压后通过 16 项后端和 27 项浏览器检查，覆盖并发预约、取消时限、刷新后身份保持和审计对账。
+
+![雪松 V3 预约确认实测](docs/screenshots/deliveries/confirmation.png)
 
 ## 首页与设置
 
@@ -34,7 +46,7 @@
 
 桌面端采用黑白灰框架，保留工具品牌色，通过蓝色关键路径、紫色交接线和状态标记区分流程。左侧栏可折叠。在「设置」中配置角色与小组、API 服务和 MCP 工具。项目档案可邀请小组回答问题、按节点追踪证据、导出 Markdown 档案。
 
-「Agent 接入」 收录 84 个工具，可检测 9 种本机 CLI。其中 Codex、Claude Code、Pi 和 Gemini CLI 有内置适配器，可配置为研发角色的模型服务。也可从「任务网络」选中任务，点击「交给外部 Agent」，预览任务说明和文件清单后手动交接。
+「Agent 接入」 收录 84 个工具，可检测 9 种本机 CLI。其中 Codex、Claude Code、Pi、Gemini CLI 和 Antigravity 有内置适配器，可配置为研发角色的模型服务。也可从「任务网络」选中任务，点击「交给外部 Agent」，预览任务说明和文件清单后手动交接。
 
 详见[工作台操作手册](docs/workspace.md)、[本机 CLI 配置](docs/local-drivers.md)、[命令行](docs/heliu-cli.md)、[只读巡检](docs/inspection.md)与[任务工作树](docs/heliu-worktrees.md)。
 

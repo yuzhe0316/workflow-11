@@ -24,7 +24,7 @@ _LOCAL = {
     "Ollama": (11434, "/api/tags", "models", "name"),
     "LM Studio": (1234, "/v1/models", "data", "id"),
 }
-_CLI = {"codex": "Codex", "claude": "Claude Code", "gemini": "Gemini CLI", "pi": "Pi"}
+_CLI = {"codex": "Codex", "claude": "Claude Code", "gemini": "Gemini CLI", "pi": "Pi", "antigravity": "Antigravity"}
 _POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="model-discovery")
 
 
@@ -106,6 +106,12 @@ def _cli_candidates():
             model = _model(_read_config(folder / "settings.json").get("defaultModel"))
             if model:
                 source = "Pi · settings.json"
+        elif agent == "antigravity":
+            settings = _read_config(home / ".gemini" / "antigravity-cli" / "settings.json")
+            model = _model(settings.get("model"))
+            if model:
+                source = "Antigravity · settings.json"
+            note = "调用时沿用本机 Antigravity 登录。未验证登录状态与模型权限。"
         else:
             settings = _read_config(home / ("." + agent) / "settings.json")
             value = settings.get("model")

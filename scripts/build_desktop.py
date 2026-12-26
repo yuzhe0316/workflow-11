@@ -63,6 +63,8 @@ def sync_application():
                          ("frontend", {".html", ".css", ".js", ".svg", ".png"})):
         files += [p for p in (ROOT / folder).rglob("*") if p.suffix in exts and p.is_file()
                   and not {"academic", "academic_template", "academic.py"}.intersection(p.relative_to(ROOT).parts)]
+    files.extend(ROOT / "workflow/finance_v2" / name for name in ("index.html", "app.js"))
+    files.extend(ROOT / "workflow/finance_login" / name for name in ("index.html", "app.js", "login.css"))
     copies.update({f: backend / f.relative_to(ROOT) for f in files})
     for source, dest in copies.items():
         if source.is_symlink() or not source.resolve().is_relative_to(ROOT):

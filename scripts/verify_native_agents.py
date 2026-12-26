@@ -30,14 +30,26 @@ def fixture(agent, flags):
     if agent == "gemini":
         assert os.environ["GEMINI_API_KEY"] == "fixture-gemini-key"
         assert 'decision = "deny"' in Path(flags[flags.index("--admin-policy")+1]).read_text()
-    if agent == "codex" and request["payload"].get("simulate"):
+    if agent == "antigravity":
+        assert "--no-server" in flags and "--disable-slash-commands" in flags
+        assert flags[flags.index("--output-format") + 1] == "json"
+        settings = json.loads(Path(flags[flags.index("--settings") + 1]).read_text(encoding="utf-8"))
+        assert settings["toolPermission"] == "strict" and settings["disableSlashCommands"] is True
+        assert {"command(*)", "unsandboxed(*)", "read_file(*)", "write_file(*)",
+                "read_url(*)", "execute_url(*)", "mcp(*)"} <= set(settings["permissions"]["deny"])
+    if agent in ("codex", "antigravity") and request["payload"].get("simulate"):
         failure = request["payload"]["simulate"]
+        if agent == "antigravity" and failure == "status_error":
+            print(json.dumps({"status": "ERROR", "error": "invalid model selection: bad"}))
+            return
         print("simulated-private-token " * 8000, file=sys.stderr)
         print(failure, file=sys.stderr, flush=True)
         if failure == "connection refused":
             import time
             time.sleep(20)
         if failure != "success":
+            if agent == "antigravity":
+                print(json.dumps({"status": "ERROR", "error": failure}))
             sys.exit(1)
     if request["model"] == "default":
         assert "--model" not in flags
@@ -46,7 +58,11 @@ def fixture(agent, flags):
     if request["payload"].get("echo_key"):
         print(json.dumps({"answer": os.environ["ANTHROPIC_API_KEY"]}))
     else:
-        print(json.dumps({"ok": True, "answer": agent, "cwd": os.getcwd()}))
+        body = {"ok": True, "answer": agent, "cwd": os.getcwd()}
+        if agent == "antigravity":
+            print(json.dumps({"status": "SUCCESS", "response": json.dumps(body)}))
+        else:
+            print(json.dumps(body))
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["fixture"]:
@@ -92,7 +108,8 @@ class NativeTests(unittest.TestCase):
             rows = native_agents.discover()
             self.assertEqual(set(rows), set("claude codex pi opencode gemini cursor antigravity kimi hermes".split()))
             self.assertTrue(all(row["detected"] for row in rows.values()))
-            self.assertEqual({k for k, v in rows.items() if v["driver"]}, {"codex", "claude", "pi", "gemini"})
+            self.assertEqual({k for k, v in rows.items() if v["driver"]},
+                             {"codex", "claude", "pi", "gemini", "antigravity"})
             self.assertNotIn(str(self.root), str(rows))
             self.assertNotIn("fixture-secret", str(rows))
             self.assertNotIn("argv", str(rows))
@@ -126,7 +143,7 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(local_driver.drivers()[driver]["argv"], [str(node.resolve()), str(path.resolve())])
 
     def fake(self, agent):
-        self.touch(agent)
+        self.touch("agy" if agent == "antigravity" else agent)
         key = native_agents.discover()[agent]["driver"]
         record = local_driver.drivers()[key]
         # Only this script is executable for these tests, never a real agent.
@@ -135,10 +152,10 @@ class NativeTests(unittest.TestCase):
         return key, override
 
     def test_native_subprocesses(self):
-        for agent in ("codex", "pi", "claude", "gemini"):
+        for agent in ("codex", "pi", "claude", "gemini", "antigravity"):
             key, override = self.fake(agent)
             with self.subTest(agent=agent), override:
-                model = "default" if agent == "codex" else "provider/model-1"
+                model = "default" if agent in ("codex", "antigravity") else "provider/model-1"
                 data = local_driver.LocalDriver(key, model).generate(
                     "test", "DO_NOT_PASS_AS_ARG", {"kind":"consult"}, "balanced")["data"]
                 self.assertEqual(data["answer"], agent)
@@ -168,6 +185,20 @@ class NativeTests(unittest.TestCase):
             for message, expected in (("401 Unauthorized", "登录"), ("429 Too Many Requests", "额度"),
                                       ("model_not_found", "模型"), ("connection refused", "超时"),
                                       ("unclassified", "未正常退出")):
+                with self.subTest(message=message):
+                    driver = local_driver.LocalDriver(key, "default", 3 if message == "connection refused" else 12)
+                    with self.assertRaises(ProviderError) as error:
+                        driver.generate("test", "", {"simulate": message}, "balanced")
+                    self.assertIn(expected, str(error.exception))
+                    self.assertNotIn("simulated-private-token", str(error.exception))
+            self.assertTrue(driver.generate("test", "", {"simulate": "success"}, "balanced")["data"]["ok"])
+
+    def test_antigravity_errors_are_bounded_and_private(self):
+        key, override = self.fake("antigravity")
+        with override:
+            for message, expected in (("authentication required", "登录"), ("429 quota", "额度"),
+                                      ("invalid model selection", "模型"), ("status_error", "模型"),
+                                      ("connection refused", "超时"), ("unclassified", "未正常退出")):
                 with self.subTest(message=message):
                     driver = local_driver.LocalDriver(key, "default", 3 if message == "connection refused" else 12)
                     with self.assertRaises(ProviderError) as error:
