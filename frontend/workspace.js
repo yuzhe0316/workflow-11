@@ -26,6 +26,7 @@ export async function mountWorkspace(host,ctx){
   const post=(path,data)=>api(path,{method:'POST',body:JSON.stringify(data)});
   let data,models,group='',filter='',panel='checks',stage=ctx.questionNode||'',pending=false;
   let scanRevision=0,candidates=[],nativeForm;
+  const rowProbes=new Map();
   const pick=(name,key,caption,attrs='')=>`<button type="button" class="cw-btn" data-do="${name}" data-id="${e(key)}" ${attrs}>${caption}</button>`;
   const primary=(name,caption)=>pick(name,'',caption,'data-primary');
   const tag=(caption,on=true)=>`<span class="cw-tag ${typeof on==='string'?on:on?'live':''}">${e(caption)}</span>`;
@@ -66,15 +67,26 @@ export async function mountWorkspace(host,ctx){
     +(has?box('clear_'+name,'清除已保存的凭据',false):'');
   const statusName=()=>data.base.mode==='demo'?'未指定':data.base.model||data.base.mode;
   const serviceName=id=>id?data.services.find(s=>s.id===id)?.name||'服务不可用':statusName();
+  const available=s=>s.transport!=='cli'||data.drivers.some(d=>d.id===s.driver);
+  const visible=s=>!s.repair||s.id===s.repair.keep;
+  const selectable=s=>visible(s)&&s.enabled&&available(s);
+  const routeName=s=>s.name+' · '+s.model+(!s.enabled?'（已停用）':!available(s)?'（适配器不可用）':'');
   const serviceOptions=(id,follow)=>option('',follow?'跟随默认 · '+serviceName(data.default):statusName(),id)
-    +data.services.filter(s=>s.enabled||s.id===id).map(s=>option(s.id,s.name+' · '+s.model+(s.enabled?'':'（已停用）'),id)).join('');
-  const serviceStatus=()=>data.offline?'已强制离线':data.custom_ready?'已配置':data.services.some(s=>s.enabled)?'可在对话中选择':'待配置';
+    +data.services.filter(s=>s.id===id||selectable(s)&&!s.repair?.ids.includes(id)).map(s=>option(s.id,routeName(s),id)).join('');
+  function serviceStatus(){
+    if(data.offline)return tag('已强制离线',false);
+    const current=data.services.find(s=>s.id===data.default);
+    if(current&&!available(current))return tag('默认服务需修复','wait');
+    if(current&&!current.enabled)return tag('默认服务已停用','wait');
+    if(data.custom_ready)return tag('已配置');
+    return tag(data.services.some(selectable)?'可在对话中选择':'待配置',false);
+  }
   function renderRoles(){
     const groups=[...new Set(data.roles.map(r=>r.group))];
     if(!groups.includes(group))group=groups.includes('任务编排')?'任务编排':groups[0];
     const ready=data.roles.filter(r=>r.ready).length;
     return `<div class="cw-stats"><span>已接入模型的角色 <strong>${ready} / ${data.roles.length}</strong></span>
-      <span>默认模型 <strong>${e(serviceName(data.default))}</strong></span>${tag(serviceStatus(),data.custom_ready)}
+      <span>默认模型 <strong>${e(serviceName(data.default))}</strong></span>${serviceStatus()}
       ${pick('services','','管理服务 ↗')}</div>
       <label class="cw-group-select">按研发环节查看<select data-select="group">${groups.map(g=>option(g,g,group)).join('')}</select></label>
       <div class="cw-roles"><nav class="cw-groups" aria-label="研发分组">${groups.map(g=>
@@ -101,12 +113,50 @@ export async function mountWorkspace(host,ctx){
       <p>后续该角色的真实调用会发送说明和记忆。请勿填入密钥、隐私或项目专属资料。</p>`);
   }
   function rowControls(s,mcp=false){
-    return `<div class="cw-actions">${pick('probe',s.id,mcp?'发现工具':'测试连接',disabled(!s.enabled||(!mcp&&data.offline)))}
+    if(!mcp&&s.repair)return `<div class="cw-actions">${pick('repair',s.id,s.repair.ids.length>1?'合并修复':'更新适配器','data-primary')}
+      ${pick('delete',s.id,'删除','data-danger')}</div>`;
+    return `<div class="cw-actions">${pick('probe',s.id,mcp?'发现工具':'测试连接',disabled(!s.enabled||(!mcp&&(data.offline||!available(s)))))}
       ${pick(mcp?'server':'service',s.id,'编辑')}${pick('toggle',s.id,s.enabled?'停用':'启用')}${pick('delete',s.id,'删除','data-danger')}</div>`;
   }
+  function serviceRow(s){
+    const ids=s.repair?.ids||[s.id];
+    const count=data.roles.filter(r=>ids.includes(r.service||data.default)).length;
+    const state=ids.length>1?tag('待合并','wait'):!available(s)?tag('需重新接入','wait'):tag(s.enabled?'已启用':'已停用',s.enabled);
+    const detail=ids.length>1?`发现 ${ids.length} 条同一模型的接入记录。合并后保留角色分配。`:
+      s.repair?'检测到新版适配器，请确认后继续使用。':s.transport==='cli'?data.drivers.find(d=>d.id===s.driver)?.name||'适配器不可用，请重新检测或编辑服务。':s.url;
+    return `<div class="cw-row"><div class="cw-copy"><h3>${e(s.name)} ${state} ${data.default===s.id?tag('默认','info'):''}</h3>
+      <p>${e(modelLabel(s.model))} · ${s.transport==='cli'?'本机 CLI':s.protocol==='anthropic'?'Messages':'Chat Completions'} · ${count} 个角色</p>
+      <small>${e(detail)}</small><output class="cw-probe" aria-live="polite"></output></div>${rowControls(s)}</div>`;
+  }
+  function repairForm(s){
+    const plan=s.repair,merge=plan.ids.length>1;
+    const driver=data.drivers.find(d=>d.id===plan.driver);
+    if(!driver)throw Error('本机适配器已变化，请重新检测。');
+    const title=merge?'合并重复服务':'更新适配器';
+    editor(title,'repair',s.id,`<p>将「${e(s.name)}」的 ${e(s.model)} 连接到当前本机的 ${e(driver.name)}。仅在确认信任该 CLI 时继续。</p>
+      ${merge?`<p>将 ${plan.ids.length} 条同模型记录合并为一条，沿用「${e(s.name)}」的${s.enabled?'启用':'停用'}状态。所有关联角色都将使用这一状态。</p>`:''}
+      <p>保留默认设置和角色分配。本次操作不会调用模型。</p>`,merge?'确认合并':'确认更新');
+    dialog.querySelector('form').repairPlan=plan;
+  }
+  function deleteForm(s){
+    const isDefault=data.default===s.id;
+    const bound=data.roles.filter(r=>r.service===s.id).length;
+    const inherited=isDefault?data.roles.filter(r=>!r.service).length:0;
+    const linked=isDefault||bound>0;
+    const others=data.services.filter(x=>x.id!==s.id&&x.enabled&&available(x)&&(visible(x)||s.repair?.ids.includes(x.id)));
+    const clear=isDefault?'取消默认，改用系统设置（'+statusName()+'）':'取消独立分配，跟随默认（'+serviceName(data.default)+'）';
+    editor('删除服务','delete',s.id,`<p>删除「${e(s.name)}」的 ${e(s.model)} 接入${s.has_key?'及其已保存的密钥':''}？此操作不可撤销。</p>
+      ${s.repair?.ids.length>1?`<p>仅删除本条${available(s)?'可用':'已失效'}记录，保留其余 ${s.repair.ids.length-1} 条同模型记录。如要保留角色并去重，可取消后选择「合并修复」。</p>`:''}
+      ${linked?`<p>${isDefault?`这是默认服务，${inherited} 个角色跟随默认。`:''}${bound?`${bound} 个角色独立绑定。`:''}角色说明和记忆将保留。</p>
+        <label>${isDefault?'默认服务及关联角色':'关联角色'}的后续安排<select name="replacement" required>
+          <option value="" selected disabled>请选择处理方式</option>${option('@clear',clear)}
+          ${others.map(x=>option(x.id,'转到 '+routeName(x)+' · '+(x.url||'本机 CLI'))).join('')}</select></label>
+        <p>选定服务后，后续请求会发往该服务，可能产生费用。未配置可用服务时，相关角色将无法调用模型。</p>`:''}`,'确认删除');
+  }
   function renderServices(){
+    const rows=data.services.filter(visible);
     return `<div class="cw-stats cw-service-bar">
-      <span>默认服务 <strong>${e(serviceName(data.default))}</strong></span>${tag(serviceStatus(),data.custom_ready)}
+      <span>默认服务 <strong>${e(serviceName(data.default))}</strong></span>${serviceStatus()}
       ${pick('defaultPicker','','切换默认')}<button class="cw-btn" data-tool-view="roles">分配角色 ↗</button></div>
       <section class="cw-paper cw-discovery" aria-labelledby="cw-discovery-heading">
         <header><h2 id="cw-discovery-heading">本机发现</h2>
@@ -114,22 +164,20 @@ export async function mountWorkspace(host,ctx){
         <p>读取 CLI 配置、API 环境变量和本地模型列表。检测和接入均不会调用模型。</p>
         <div class="cw-discover-items" aria-live="polite"></div>
       </section>
-      <section class="cw-paper cw-registered"><header><h2>已接入服务 <small>${data.services.length+Number(data.base.mode==='deepseek')}</small></h2>
+      <section class="cw-paper cw-registered"><header><h2>已接入服务 <small>${rows.length+Number(data.base.mode==='deepseek')}</small></h2>
         <div class="cw-actions"><button class="cw-btn" data-tool-view="agents">查看 CLI 工具 ↗</button></div></header>
       ${data.base.mode==='deepseek'?`<div class="cw-row"><div class="cw-copy"><h3>DeepSeek ${tag('本机配置',false)}</h3>
         <p>${e(statusName())} · ${data.default?'备用服务':'默认服务'}</p></div>${pick('base','','管理密钥',disabled(data.offline))}</div>`:''}
-      ${data.services.map(s=>`<div class="cw-row"><div class="cw-copy"><h3>${e(s.name)} ${tag(s.enabled?'已启用':'已停用',s.enabled)} ${data.default===s.id?tag('默认','info'):''}</h3>
-        <p>${e(modelLabel(s.model))} · ${s.transport==='cli'?'本机 CLI':s.protocol==='anthropic'?'Messages':'Chat Completions'} · ${data.roles.filter(r=>(r.service||data.default)===s.id).length} 个角色</p>
-        <small>${e(s.transport==='cli'?data.drivers.find(d=>d.id===s.driver)?.name||'适配器不可用':s.url)}</small>
-        <output class="cw-probe" aria-live="polite"></output></div>${rowControls(s)}</div>`).join('')||(data.base.mode==='deepseek'?'':message('点击「添加服务」选择 OpenAI、Claude、Gemini 等服务商，或接入本机模型。'))}
+      ${rows.map(serviceRow).join('')||(data.base.mode==='deepseek'?'':message('点击「添加服务」选择 OpenAI、Claude、Gemini 等服务商，或接入本机模型。'))}
       <p class="cw-tip">连接测试会发送一条短请求，服务方可能计费。更换地址时需要重新填写密钥。</p></section>`;
   }
   function candidateRow(item){
     const brand=/^native-(codex|claude|gemini|pi|antigravity)-/.exec(item.driver)?.[1];
     const mark=brand?`<svg aria-hidden="true" width="22" height="22"><use href="/agent-icons.svg#${brand}"></use></svg>`:
       icon(({cli:'terminal',env:'key',local:'box'})[item.kind]||'flow');
-    const status=item.registered?tag('已接入','info'):item.available?tag('未试连',false):tag('需配置','wait');
-    const canImport=item.available&&!item.registered;
+    const repair=item.kind==='cli'&&data.services.find(s=>visible(s)&&s.repair&&s.repair.driver===item.driver&&s.model===item.model);
+    const status=repair?tag('待修复','wait'):item.registered?tag('已接入','info'):item.available?tag('未试连',false):tag('需配置','wait');
+    const canImport=item.available&&!item.registered&&!repair;
     return `<form class="cw-candidate" data-form="import" data-id="${e(item.id)}">
       <span class="cw-source-icon" aria-hidden="true">${mark}</span>
       <div class="cw-copy"><h3>${e(item.name)} ${status}</h3>
@@ -139,7 +187,7 @@ export async function mountWorkspace(host,ctx){
         placeholder="填写模型标识" spellcheck="false" autocomplete="off" required maxlength="120"></label>
         <div class="cw-import-actions">${box('make_default','设为默认',false)}
         <button type="submit" class="cw-btn" aria-label="接入 ${e(item.name)}">接入服务</button></div>`:
-        `<code>${e(item.model||'未识别模型')}</code>`}
+        `<code>${e(item.model||'未识别模型')}</code>${repair?pick('repair',repair.id,'修复接入'):''}`}
     </form>`;
   }
   function prefillNativeModel(){
@@ -198,6 +246,7 @@ export async function mountWorkspace(host,ctx){
       <div class="cw-service-fields">
         <fieldset data-mode="http"><div class="cw-provider-header"></div></fieldset>
         <fieldset data-mode="cli"><label>本机适配器<select name="driver" required>
+          ${!driver&&!available(s)&&data.drivers.length?'<option value="" selected disabled>原适配器已失效，请重新选择</option>':''}
           ${data.drivers?.length?data.drivers.map(d=>option(d.id,d.name,driver?.id||s.driver)).join(''):'<option value="">尚未授权适配器</option>'}</select></label>
           <p>模型可填 default。自定义适配器需在 ~/.dsh/workflow-11-drivers.json 登记。</p>
         </fieldset>
@@ -482,7 +531,17 @@ export async function mountWorkspace(host,ctx){
   function render(){
     if(!host.isConnected)return;
     body.innerHTML=({roles:renderRoles,services:renderServices,mcp:renderMcp,journal:renderJournal})[view]();
-    if(view==='services')void scanModels();
+    if(view==='services'){
+      // A different service can be changed while a long CLI probe is still running.
+      // Reattach the live output and its elapsed timer to the newly rendered row.
+      if(rowProbes.size)for(const button of body.querySelectorAll('[data-do=probe]')){
+        const output=rowProbes.get(button.dataset.id);
+        if(!output)continue;
+        button.closest('.cw-row').querySelector('.cw-probe').replaceWith(output);
+        lockProbe(output,true);
+      }
+      void scanModels();
+    }
   }
   async function refresh(){
     if(view==='journal'&&(!run||replay)){
@@ -535,6 +594,26 @@ export async function mountWorkspace(host,ctx){
       for(const el of fields)el.disabled=false;
     }
   }
+  function lockProbe(out,locked){
+    const row=out.closest('.cw-row');
+    if(!row)return;
+    for(const el of row.querySelectorAll('button')){
+      if(locked&&!el.disabled){el.disabled=true;el.dataset.probeLock='';}
+      if(!locked&&el.hasAttribute('data-probe-lock')){el.disabled=false;delete el.dataset.probeLock;}
+    }
+    const button=row.querySelector('[data-do=probe]');
+    if(locked)button.setAttribute('aria-busy','true');
+    else button.removeAttribute('aria-busy');
+  }
+  async function probeRow(button){
+    const id=button.dataset.id;
+    if(rowProbes.has(id))return;
+    const output=button.closest('.cw-row').querySelector('.cw-probe');
+    rowProbes.set(id,output);
+    lockProbe(output,true);
+    try{await probeModel({id},output);}
+    finally{rowProbes.delete(id);lockProbe(output,false);}
+  }
   function clearProbe(){
     const out=dialog.querySelector('.cw-probe');
     if(out&&out.dataset.status!=='pending')out.textContent='';
@@ -546,7 +625,7 @@ export async function mountWorkspace(host,ctx){
     if(op==='cancel'){dialog.close();return;}
     if(op==='refresh')return refresh();
     if(!data)return;
-    if(op==='rescan'){void scanModels();return;}
+    if(op==='rescan')return refresh();
     if(op==='group'){group=id;render();return;}
     if(op==='panel'){panel=id;$('.cw-evidence').innerHTML=evidence();return;}
     if(op==='services')return switchView('services');
@@ -572,15 +651,13 @@ export async function mountWorkspace(host,ctx){
     }
     const item=(view==='mcp'?data.servers:data.services)?.find(x=>x.id===id);
     if(!item)return;
+    if(view==='services'&&op==='repair')return repairForm(item);
+    if(view==='services'&&op==='delete')return deleteForm(item);
     if(op==='runTool')return runTool(item,Number(index));
     if(op==='toggle')return change({action:'toggle',id,enabled:!item.enabled},item.enabled?'已停用':'已启用');
     if(op==='delete'&&confirm('删除「'+item.name+'」及其保存的凭据？此操作不可撤销。'))return change({action:'delete',id},'已删除');
-    if(op==='probe'){
-      if(view==='services'){
-        return probeModel({id},b.closest('.cw-row').querySelector('.cw-probe'));
-      }else{
-        try{await change({action:'probe',id},'工具清单已更新');}catch(err){await refresh();throw err;}
-      }
+    if(op==='probe'&&view==='mcp'){
+      try{await change({action:'probe',id},'工具清单已更新');}catch(err){await refresh();throw err;}
     }
   }
   async function submit(form,probe=false){
@@ -589,6 +666,11 @@ export async function mountWorkspace(host,ctx){
     const values=Object.fromEntries(fd.entries());
     if(fd.has('project_tokens'))values.project_tokens=values.project_tokens===''?null:Number(values.project_tokens);
     const id=form.dataset.id;
+    if(action==='repair')return change({action,id,repair:form.repairPlan},'接入已更新，可测试连接。');
+    if(action==='delete'){
+      if(values.replacement==='@clear')values.replacement='';
+      return change({action,id,...values},'服务已删除');
+    }
     if(action==='import'){
       const candidate=candidates.find(c=>c.id===id);
       if(!candidate?.available||candidate.registered)throw Error('检测结果已变化，请重新检测后接入。');
@@ -625,7 +707,7 @@ export async function mountWorkspace(host,ctx){
     return change({action,id,...values});
   }
   async function guard(work,button){
-    if(pending)return;
+    if(pending){toast('正在处理上一项操作，请稍候。');return;}
     pending=true;error();
     if(button){button.disabled=true;button.setAttribute('aria-busy','true');}
     try{await work();}catch(err){error(err.message);}
@@ -636,6 +718,11 @@ export async function mountWorkspace(host,ctx){
   }
   host.addEventListener('click',event=>{
     const b=event.target.closest('button[data-do]');
+    if(view==='services'&&b?.dataset.do==='probe'){
+      if(pending)toast('正在更新服务，请稍候。');
+      else void probeRow(b);
+      return;
+    }
     if(b&&b.dataset.do!=='preset')guard(()=>handleButton(b),b.dataset.do==='rescan'?null:b);
   });
   host.addEventListener('change',event=>{
@@ -668,8 +755,10 @@ export async function mountWorkspace(host,ctx){
   if(view==='services' && ctx.agentDriver && data && host.isConnected){
     const driver=data.drivers.find(d=>d.id===ctx.agentDriver);
     if(!driver){error('本机 CLI 已变化，请刷新接入列表后重新选择。');return;}
-    serviceForm('',driver);
-    nativeForm.elements.model.focus();
+    const existing=data.services.find(s=>visible(s)&&s.transport==='cli'&&(s.driver===driver.id||s.repair?.driver===driver.id));
+    if(existing?.repair)return repairForm(existing);
+    serviceForm(existing?.id||'',driver);
+    dialog.querySelector('input[name=model]')?.focus();
   }else if(view==='services'&&ctx.chooseDefault&&data&&host.isConnected){
     await handleButton($('[data-do=defaultPicker]'));
   }else if(view==='services'&&ctx.openProvider&&data&&host.isConnected){

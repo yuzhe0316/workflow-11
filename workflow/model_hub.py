@@ -10,7 +10,7 @@ from urllib.request import Request
 from uuid import uuid4
 
 from .local_driver import LocalDriver, drivers
-from .model_discovery import import_fields, matching_service
+from .model_discovery import cli_identity, import_fields, matching_service
 from .native_agents import CODEX_SANDBOX, codex_catalog
 from .provider import AnthropicMessagesProvider, ChatCompletionsProvider, DemoProvider, ProviderError, _open_request
 
@@ -74,6 +74,59 @@ def _service(config, service_id, *, enabled=False):
     if enabled and not service["enabled"]:
         raise ValueError("该 API 服务已停用，请先启用或更换服务。")
     return service
+
+
+def _available(config, item):
+    service = _service(config, item, enabled=True)
+    if service.get("transport") == "cli" and service["driver"] not in drivers():
+        raise ValueError("原 CLI 适配器已不可用，请先修复接入或选择其他服务。")
+
+
+def _repairs(config, allowed):
+    """Preview only. Discovery must never silently reauthorize a changed binary."""
+    groups = {}
+    for row in config.get("services", []):
+        key = cli_identity(row, allowed)
+        if key and allowed.get(key[0], {}).get("native"):
+            groups.setdefault(key, []).append(row)
+    bound = {b["service"] for b in config.get("bindings", {}).values()}
+    plans = {}
+    for (driver, _), rows in groups.items():
+        if len(rows) == 1 and rows[0]["driver"] == driver:
+            continue
+        keep = max(rows, key=lambda s: (s["id"] == config.get("default"), s["id"] in bound,
+                                        s["driver"] == driver))
+        ids = [s["id"] for s in rows]
+        plan = {"driver": driver, "ids": ids, "keep": keep["id"]}
+        plans.update(dict.fromkeys(ids, plan))
+    return plans
+
+
+def _move_bindings(config, old_ids, replacement):
+    if config.get("default") in old_ids:
+        config["default"] = replacement
+    for binding in config["bindings"].values():
+        if binding["service"] in old_ids:
+            binding["service"] = replacement
+
+
+def _repair(config, item, preview):
+    plan = _repairs(config, drivers()).get(item)
+    if not plan or plan != preview or plan["keep"] != item:
+        raise ValueError("适配器或服务已变化，请重新检测后确认修复。")
+    keep = _service(config, item)
+    removed = set(plan["ids"]) - {item}
+    keep["driver"] = plan["driver"]
+    # A saved project may refer to a secondary service by its original ID.
+    # Keep those IDs for project lookup only, never for editing or deleting.
+    aliases = set(keep.get("aliases", []))
+    for old_id in removed:
+        aliases.add(old_id)
+        aliases.update(_service(config, old_id).get("aliases", []))
+    if aliases:
+        keep["aliases"] = sorted(aliases)
+    _move_bindings(config, removed, item)
+    config["services"] = [s for s in config["services"] if s["id"] not in removed]
 
 
 def _draft(config, data):
@@ -249,7 +302,11 @@ class ModelHub:
             chosen.base = copy(self.base)
             chosen.base.model_tiers = dict.fromkeys(self.base.model_tiers, model)
         else:
-            service = _service(self.store.read().get("models", {}), service_id, enabled=True)
+            config = self.store.read().get("models", {})
+            chosen.service_id = next((s["id"] for s in config.get("services", [])
+                                      if s.get("transport") == "cli" and service_id in s.get("aliases", [])),
+                                     service_id)
+            service = _service(config, chosen.service_id, enabled=True)
             if service.get("transport") == "cli" and model != service["model"]:
                 raise ValueError("本机 CLI 的模型已变更，请刷新或在设置中编辑。")
         return chosen
@@ -288,6 +345,14 @@ class ModelHub:
                      "transport": s.get("transport", "http"), "driver": s.get("driver", ""),
                      "protocol": s.get("protocol", "openai") if s.get("transport") != "cli" else "",
                      "has_key": bool(s["key"])} for s in config.get("services", [])]
+        repairs = _repairs(config, allowed)
+        for service, saved in zip(services, config.get("services", [])):
+            if service["id"] in repairs:
+                service["repair"] = repairs[service["id"]]
+            if service["transport"] == "cli":
+                service["native"] = allowed.get(service["driver"], {}).get("native", "")
+                if saved.get("aliases"):
+                    service["aliases"] = saved["aliases"]
         active = {s["id"] for s in services if s["enabled"] and
                   (s["transport"] != "cli" or s["driver"] in allowed)}
         base_mode = getattr(self.base, "mode", "demo")
@@ -347,17 +412,39 @@ class ModelHub:
             services = config.setdefault("services", [])
             bindings = config.setdefault("bindings", {})
             item = _string(data.get("id", ""), "编号", 80, empty=True)
-            if op in ("save", "import"):
-                match = matching_service(services, discovered) if discovered else None
-                service = match or discovered or _draft(config, data)
+            if op == "repair":
+                _repair(config, item, data.get("repair"))
+            elif op in ("save", "import"):
+                service = discovered or _draft(config, data)
+                target = _service(config, item) if item else None
+                if service["transport"] == "cli":
+                    allowed = drivers()
+                    if service["driver"] not in allowed:
+                        raise ValueError("本机 CLI 已变化，请重新检测后再接入。")
+                    key = cli_identity(service, allowed)
+                    others = [s for s in services if s["id"] != item and cli_identity(s, allowed) == key]
+                    if others and (item or len(others) > 1):
+                        raise ValueError("此 CLI 模型已接入，请使用现有服务或先合并修复。")
+                    if others:
+                        # Adding the same model again is idempotent. Only the explicitly
+                        # selected driver may change, never the user's stored preferences.
+                        target = others[0]
+                        service = {**target, "driver": service["driver"]}
+                    elif target and cli_identity(target, allowed) != key:
+                        target.pop("aliases", None)
+                elif discovered:
+                    target = matching_service(services, service)
+                    service = target or service
+                elif target:
+                    target.pop("aliases", None)
                 if _flag(data.get("make_default", False)):
                     if not service["enabled"]:
                         raise ValueError("不能将已停用的服务设为默认。")
                     config["default"] = service["id"]
-                if match:
-                    return  # Existing credentials, enabled state and bindings win.
-                if item:
-                    _service(config, item).update(service)
+                elif item and item == config.get("default") and "make_default" in data:
+                    config["default"] = ""
+                if target:
+                    target.update(service)
                 else:
                     if len(services) >= 40:
                         raise ValueError("最多配置 40 个模型服务。")
@@ -367,11 +454,18 @@ class ModelHub:
             elif op == "delete":
                 target = _service(config, item)
                 if item == config.get("default") or any(b["service"] == item for b in bindings.values()):
-                    raise ValueError("该服务仍在使用，请先更换默认服务和角色绑定。")
+                    if "replacement" not in data:
+                        raise ValueError("该服务仍在使用，请先更换默认服务和角色绑定。")
+                    replacement = _string(data["replacement"], "替代服务编号", 80, empty=True)
+                    if replacement == item:
+                        raise ValueError("请选择其他服务作为替代。")
+                    if replacement:
+                        _available(config, replacement)
+                    _move_bindings(config, {item}, replacement)
                 services.remove(target)
             elif op in ("default", "assign_all"):
                 if item:
-                    _service(config, item, enabled=True)
+                    _available(config, item)
                 config["default"] = item
                 if op == "assign_all":
                     for binding in bindings.values():
@@ -382,7 +476,7 @@ class ModelHub:
                 old = bindings.get(item, {})
                 service = _string(data.get("service", old.get("service", "")), "服务编号", 80, empty=True)
                 if service:
-                    _service(config, service, enabled=True)
+                    _available(config, service)
                 prompt = _string(data.get("prompt", old.get("prompt", "")), "补充提示词", 2000, empty=True)
                 memory = _string(data.get("memory", old.get("memory", "")), "角色记忆", 2000, empty=True)
                 bindings[item] = {"service": service, "prompt": prompt, "memory": memory}

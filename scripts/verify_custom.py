@@ -158,6 +158,11 @@ with tempfile.TemporaryDirectory() as folder:
     assert defect["verify_agent_id"] == f"{run['id']}/review/technology"
     assert defect["evidence"] in CLICK and defect["verified_sha256"] == sha256(CLICK.encode()).hexdigest()
     with zipfile.ZipFile(io.BytesIO(engine.package_bytes(run["id"])[0])) as archive:
+        rules = "artifacts/UI-DESIGN.md"
+        assert archive.namelist().count(rules) == 1
+        digest = sha256(archive.read(rules)).hexdigest()
+        assert digest + "  " + rules in archive.read("MANIFEST.sha256").decode().splitlines()
+        assert any(a["path"] == rules and a["sha256"] == digest for a in result["artifacts"])
         assert b"onclick" in archive.read("solution/app.js")
         assert b'reqboard' not in archive.read("solution/index.html")
         assert json.loads(archive.read("artifacts/defects.json")) == [defect]

@@ -65,7 +65,7 @@ class DiscoveryTests(unittest.TestCase):
                 pass
 
         def read(path, mode):
-            assert mode == "rb" and path.name in ("config.toml", "settings.json")
+            assert mode == "rb" and path.name in ("config.toml", "settings.json", "models_cache.json")
             reads.append(path.name)
             try:
                 return BytesIO(files[path.name])
@@ -108,7 +108,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertFalse(result["services"][0]["has_key"])
         self.assertTrue(self.items()[0]["registered"])
         self.assertEqual(len(self.add(row)["services"]), 1)
-        self.assertEqual(set(self.reads), {"config.toml"})
+        self.assertEqual(set(self.reads), {"config.toml", "models_cache.json"})
         self.assertNotIn(SECRET, json.dumps(self.store.state))
         self.available.clear()
         self.assertFalse(self.items()[0]["available"])

@@ -6,26 +6,56 @@ import {attachmentButtons,mountAttachments} from './attachments.js';
 export const fullWarning = '完全访问允许 Codex 在本机执行命令、联网和改写项目外文件，可能影响其他项目和个人数据。仅在信任本次需求和工程内容时继续。本次授权只用于当前项目的开发阶段，应用重启后失效。确认开启？';
 
 // The service key never reaches this page. A choice belongs to this conversation only.
+const isCodex=s=>s.id==='@codex'||(s.transport==='cli'&&
+  (s.native==null?/^native-codex-[0-9a-f]{16}$/.test(s.driver):s.native==='codex'));
+const matchesRoute=(service,id)=>service.id===id||service.aliases?.includes(id);
 function routes(models) {
   if (!models || models.offline) return [];
   const list = models.services.filter(s=>s.enabled && (s.transport!=='cli' ||
     models.drivers.some(d=>d.id===s.driver)));
+  const preferCodex=models.codex?.available && models.codex.models.includes('gpt-6.3-astra');
+  const preferredCli=list.find(s=>isCodex(s)&&s.model==='gpt-6.3-astra');
   if (models.base.mode==='deepseek') {
     list.push({id:'@base',name:'DeepSeek',model:models.base.model,url:'https://api.deepseek.com',protocol:'openai'});
   }
   if (models.codex?.available && models.codex.models.some(id=>id!=='default')) {
     const choices=models.codex.models;
-    list.unshift({id:'@codex',name:'Codex',transport:'cli',url:'',model:choices.includes('gpt-6.3-astra')?'gpt-6.3-astra':choices[0]});
+    list.unshift({id:'@codex',name:'Codex',transport:'cli',url:'',model:preferCodex?'gpt-6.3-astra':choices[0]});
   }
-  const primary = models.codex?.available && models.codex.models.includes('gpt-6.3-astra') ? '@codex' : models.default || (models.base.mode==='deepseek'?'@base':null);
+  // Keep an unavailable explicit default unselected until the user chooses another route.
+  const primary = models.default || (preferCodex?preferredCli?.id||'@codex':models.base.mode==='deepseek'?'@base':null);
   return list.map(service=>({
     service, primary:service.id===primary,
     choices:service.id==='@codex'?models.codex.models:service.transport==='cli'?[service.model]:modelChoices(service),
   })).sort((a,b)=>Number(b.primary)-Number(a.primary));
 }
 
+// A single model can have several registered role mappings and an independent
+// native route. Keep the actual IDs available to the permission selector.
+function modelMenu(groups,chosen){
+  const menu=[];
+  let codex;
+  for(const {service,choices} of groups){
+    const native=isCodex(service);
+    let group=native&&codex;
+    if(!group){
+      group={name:native?'Codex':service.name,items:new Map()};
+      menu.push(group);
+      if(native)codex=group;
+    }
+    // Preserve a project's private deployment even when the HTTP default changes.
+    if(chosen?.service_id===service.id&&service.transport==='http'&&!choices.includes(chosen.model))
+      choices.push(chosen.model);
+    for(const model of choices){
+      if(!group.items.has(model))group.items.set(model,[]);
+      group.items.get(model).push(service);
+    }
+  }
+  return menu;
+}
+
 export function createComposer({state,root,icon,e,pref,launch,switchView,getModels,renderMarkdown,selectRun,api,toast,renderSide}) {
-  const empty=()=>({draft:'',rows:[],choice:null,source:null,error:'',effort:'high',access:'project',attachments:[]});
+  const empty=()=>({draft:'',rows:[],choice:null,source:null,error:'',effort:'high',access:'project',codexChoices:new Map(),attachments:[]});
   const connected=()=>routes(getModels()).length>0 || !!getModels()?.custom_ready;
   let chat=empty(), sending=false, restoring=0, recent=[];
   async function load(){
@@ -50,6 +80,7 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
           label:[phase?.code,phase?.label||f.node].filter(Boolean).join(' · ')};
       });
       if(run.reasoning)next.effort=run.reasoning;
+      if(run.permission==='structured')next.access='structured';
       if(!next.choice&&run.service_id)next.choice={service_id:run.service_id,model:run.model};
     }
     chat=next;
@@ -82,18 +113,17 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
     const home=!chat.rows.length&&!sending;
     const active=groups.find(g=>g.primary)||(!models?.default&&groups.length===1?groups[0]:null);
     const chosen=chat.choice;
-    const byRole=!!models?.custom_ready&&!active&&!chosen;
-    const options=groups.map(({service,choices})=>{
-      // A project keeps its own HTTP model even after a service's saved default changes.
-      if(chosen?.service_id===service.id && service.transport==='http' && !choices.includes(chosen.model))
-        choices.push(chosen.model);
-      const items=choices.map(model=>{
-        const id=flat.push({service_id:service.id,model,service})-1;
-        const selected=chosen?chosen.service_id===service.id&&chosen.model===model:
-                              active?.service===service&&service.model===model;
+    const byRole=!!models?.custom_ready&&!models.default&&!active&&!chosen;
+    const target=chosen||(active&&{service_id:active.service.id,model:active.service.model});
+    let selection='';
+    const options=modelMenu(groups,chosen).map(({name,items})=>{
+      const entries=Array.from(items,([model,services])=>{
+        const selected=target?.model===model&&services.some(s=>matchesRoute(s,target.service_id));
+        const id=flat.push({name,model,services})-1;
+        if(selected)selection=String(id);
         return `<option value="${id}" ${selected?'selected':''}>${e(modelLabel(model))}</option>`;
       }).join('');
-      return `<optgroup label="${e(service.name)}">${items}</optgroup>`;
+      return `<optgroup label="${e(name)}">${entries}</optgroup>`;
     }).join('');
     const greet=pref.nickname?e(pref.nickname)+'，':'';
     const source=chat.source;
@@ -113,9 +143,7 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
             </select></label>`:
             `<button type="button" data-tool-view="services" class="home-model" ${disabled}>${icon('flow')} ${byRole?'按角色分配':'接入模型'}</button>`}
           <label class="run-setting" data-effort hidden>推理 <select id="run-effort" aria-label="推理强度" ${disabled}></select></label>
-          <label class="run-setting" data-access hidden><select id="run-access" aria-label="Codex 工具权限" ${disabled}>
-            <option value="structured">仅回复</option><option value="project" selected>项目读写</option>
-            ${models?.codex?.desktop?'<option value="full">完全访问</option>':''}</select></label>
+          <label class="run-setting" data-access hidden><select id="run-access" aria-label="Codex 调用方式与工具权限" ${disabled}></select></label>
           <button type="submit" class="compose-next" aria-label="发送" title="发送" disabled>${icon('up')}</button>
         </div>
       </form>
@@ -139,37 +167,68 @@ export function createComposer({state,root,icon,e,pref,launch,switchView,getMode
     const select=form.querySelector('#chat-model'),send=form.querySelector('.compose-next');
     const back=root.querySelector('[data-chat-return]');
     if(back){back.disabled=sending;back.onclick=()=>selectRun(source.id);}
-    if(select&&!active&&!chosen)select.value='';
-    if(select && chosen && !flat.some(s=>s.service_id===chosen.service_id&&s.model===chosen.model))select.value='';
-    const current=()=>select?.value?flat[Number(select.value)]:null;
+    if(select)select.value=selection;
+    const item=()=>select?.value?flat[Number(select.value)]:null;
+    function current(){
+      const row=item();
+      if(!row)return null;
+      const {services,model,name}=row;
+      const wanted=chat.choice?.model===model?chat.choice.service_id:null;
+      const service=services.find(s=>matchesRoute(s,wanted))||services.find(s=>s.id!=='@codex')||services[0];
+      return {service_id:service.id,model,service,name};
+    }
     const effort=form.querySelector('#run-effort'), access=form.querySelector('#run-access');
-    access.value=chat.access;
-    access.onchange=()=>{chat.access=access.value;refresh();};
+    access.onchange=()=>{
+      const row=item();
+      const service=row.services.find(s=>'service:'+s.id===access.value);
+      if(!service)chat.access=access.value;
+      chat.choice={service_id:service?.id||'@codex',model:row.model};
+      chat.codexChoices.set(row.model,{...chat.choice,access:chat.access});
+      refresh();
+    };
     effort.onchange=()=>{chat.effort=effort.value;refresh();};
     function refresh(){
       const picked=current(), codex=picked?.service_id==='@codex';
       refs?.hint();
       const levels=codex?models.codex.efforts[picked.model]||[]:[];
       form.querySelector('[data-effort]').hidden=!levels.length;
-      form.querySelector('[data-access]').hidden=!codex;
+      const native=picked&&isCodex(picked.service);
+      const modes=native?item().services:[];
+      const canUseNative=modes.some(s=>s.id==='@codex');
+      form.querySelector('[data-access]').hidden=!canUseNative&&modes.length<2;
+      const registered=modes.filter(s=>s.id!=='@codex');
+      access.innerHTML=registered.map(s=>
+        `<option value="service:${e(s.id)}">${registered.length===1?'按服务配置':'按服务 · '+e(s.name)}</option>`
+      ).join('')+(canUseNative?`<option value="structured">仅回复</option><option value="project">项目读写</option>
+        ${models.codex.desktop?'<option value="full">完全访问</option>':''}`:'');
+      if(native)access.value=codex?chat.access:'service:'+picked.service_id;
       effort.innerHTML=levels.map(k=>`<option value="${e(k)}">${effortLabel(k)}</option>`).join('');
       if(levels.includes(chat.effort))effort.value=chat.effort;
 
       const hint=root.querySelector('#home-hint');
       hint.textContent=codex?(access.value==='full'?'完全访问可改写项目外文件，发送前需确认。':
         '全部研发角色使用 Codex。'+(effort.value==='ultra'?'Ultra 可能额外委派任务，消耗更多额度。':'按 CLI 回合计数，可能消耗模型额度。')):models?.offline?'当前已强制离线，请启用模型服务。':
+        !picked&&chosen?'原对话的模型不可用，请重新选择或检查「API 服务」。':
+        !picked&&models?.default&&!active?'默认服务不可用，请重新选择或检查「API 服务」。':
         !connected()?'发送前请先接入模型，设置期间会保留输入。':
         !picked&&!byRole?'请选择本次使用的模型。':
+        native?'沿用「'+picked.service.name+'」的角色配置，调用可能计费。'+(canUseNative?'发截图请将权限切换到「仅回复」或「项目读写」。':''):
         '发送将调用模型，开发可能多次计费。'+(models.roles.some(r=>r.service)?'独立分配的角色沿用原服务。':'');
       if(!select)return;
       const preset=picked&&presetFor(picked.service);
       form.querySelector('[data-model-mark]').innerHTML=preset?.icon?
         `<svg width="17" height="17"><use href="/provider-icons.svg#${e(preset.icon)}"></use></svg>`:icon('flow');
       form.querySelector('[data-model-caption]').textContent=picked?
-        picked.service.name+' · '+modelLabel(picked.model).split('  ·  ')[0]:byRole?'按角色分配':'选择模型';
+        picked.name+' · '+modelLabel(picked.model).split('  ·  ')[0]:byRole?'按角色分配':'选择模型';
       select.title=picked?picked.service.name+' · '+picked.model+'（仅本次）':'选择模型';
     }
     if(select)select.onchange=()=>{
+      const row=item();
+      const remembered=row&&chat.codexChoices.get(row.model);
+      if(remembered&&row.services.some(s=>matchesRoute(s,remembered.service_id))){
+        chat.choice=remembered;
+        chat.access=remembered.access;
+      }
       const selected=current();
       chat.choice=selected?{service_id:selected.service_id,model:selected.model}:null;
       refresh();input.focus();

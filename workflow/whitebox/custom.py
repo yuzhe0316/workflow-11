@@ -1085,19 +1085,30 @@ def release(engine, state, artifact, finish):
                        '`node scripts/verify_delivery_browser.cjs "完整解压目录"`。请将结果保存在交付目录外。\n\n'
                        + "\n\n".join("### "+title+"\n\n"+"\n".join("- [ ] "+case for case in group)
                                      for title, group in zip(("主流程", "异常与边界"), state["cases"])))
+    # Reject unregistered inputs before packaging can write anything into the workspace.
     allowed = {a["path"] for a in state["artifacts"]}
     for folder in ("solution", "artifacts"):
         if any(p.is_symlink() or (p.is_file() and p.relative_to(workspace).as_posix() not in allowed)
                for p in (workspace/folder).rglob("*")):
             raise ValueError("工作区存在未登记文件")
     package = handlers._build_package(engine, state)
+    # The packager registers UI-DESIGN.md from the final CSS for standalone pages.
+    # Compare against the sealed registry, never against an earlier snapshot or the ZIP itself.
+    sealed = {a["path"] for a in state["artifacts"]}
     with zipfile.ZipFile(workspace/package["path"]) as archive:
-        if archive.testzip() or set(archive.namelist()) != allowed | {"MANIFEST.sha256"}:
+        names = archive.namelist()
+        if (archive.testzip() or len(names) != len(set(names))
+                or set(names) != sealed | {"MANIFEST.sha256"}
+                or archive.read("MANIFEST.sha256") != package["manifest"].encode("utf8")):
             raise ValueError("ZIP 清单不一致")
+        listed = set()
         for line in package["manifest"].splitlines():
             digest, path = line.split("  ", 1)
-            if sha256(archive.read(path)).hexdigest() != digest:
+            if path in listed or path not in sealed or sha256(archive.read(path)).hexdigest() != digest:
                 raise ValueError("ZIP 文件摘要不匹配")
+            listed.add(path)
+        if listed != sealed:
+            raise ValueError("ZIP 清单未覆盖所有登记文件")
     package["verified"] = True
     matrix["summary"]["package_verified"] = True
     state.update(package=package, traceability=matrix)

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from .local_driver import drivers
+from .native_agents import antigravity_home
 
 try:
     import tomllib
@@ -107,7 +108,7 @@ def _cli_candidates():
             if model:
                 source = "Pi · settings.json"
         elif agent == "antigravity":
-            settings = _read_config(home / ".gemini" / "antigravity-cli" / "settings.json")
+            settings = _read_config(antigravity_home() / "antigravity-cli" / "settings.json")
             model = _model(settings.get("model"))
             if model:
                 source = "Antigravity · settings.json"
@@ -195,6 +196,11 @@ def _scan(kind=None):
                 yield from job.result()
 
 
+def _native_agent(driver):
+    match = re.fullmatch(r"native-([a-z]+)-[0-9a-f]{16}", driver or "")
+    return match.group(1) if match else ""
+
+
 def matching_service(services, candidate):
     def identity(row):
         endpoint = row.get("url", "").rstrip("/").removesuffix("/chat/completions")
@@ -202,6 +208,24 @@ def matching_service(services, candidate):
         return driver, "" if driver else row.get("protocol", "openai"), endpoint, row["model"]
     key = identity(candidate)
     return next((row for row in services if identity(row) == key), None)
+
+
+def cli_identity(service, allowed):
+    """A native upgrade changes the fingerprint, not the provider/model pair.
+
+    Only a currently registered native driver can be the repair destination.
+    A custom adapter with a similar name is always separate.
+    """
+    if service.get("transport") != "cli":
+        return None
+    driver = service["driver"]
+    agent = _native_agent(driver)
+    if agent in _CLI and driver not in allowed:
+        matches = [key for key, entry in allowed.items()
+                   if entry.get("native") == agent and _native_agent(key) == agent]
+        if len(matches) == 1:
+            driver = matches[0]
+    return driver, service["model"]
 
 
 def discover_models(public=None):

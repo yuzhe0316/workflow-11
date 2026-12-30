@@ -7,7 +7,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createInterface} = require('node:readline');
 
-const home = path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'Heliu');
+const exeDir = path.dirname(process.execPath);
+const portableDb = path.join(exeDir, 'Data', 'workflow.sqlite3');
+const portable = fs.existsSync(portableDb);
+const home = portable ? exeDir : path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'Heliu');
 const projects = path.join(home, 'Data');
 const profile = path.join(home, 'Profile');
 // Keep this in sync with install_desktop.ps1. The legacy ID was registered as Electron.
@@ -71,9 +74,10 @@ function launchBackend(){
   }
   Object.assign(env,{PYTHONHOME:runtime,PYTHONUTF8:'1',PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'});
   fs.mkdirSync(projects,{recursive:true});
+  const dbArgs = portable ? ['--db', portableDb] : [];
   return new Promise((resolve,reject)=>{
     child=spawn(path.join(runtime,'python.exe'),['-X','utf8','app.py','--desktop','--port','18767',
-      '--provider','auto'],
+      '--provider','auto', ...dbArgs],
       {cwd:backend,windowsHide:true,stdio:['pipe','pipe','pipe'],env});
     const timeout=setTimeout(()=>reject(new Error('启动超时，请检查数据目录是否可以访问。')),60000);
     const reader=createInterface({input:child.stdout});

@@ -145,6 +145,7 @@ button:focus-visible,a:focus-visible,.nt-canvas:focus-visible,summary:focus-visi
 .cw-candidate>label{display:grid;gap:5px;font-size:12px;line-height:18px;color:var(--muted);min-width:0}
 .cw-shell .cw-candidate input[name=model]{font:13px/1.5 var(--font-mono);min-height:34px;padding:6px 9px;background:var(--shell-surface,#fff)}
 .cw-candidate>code{grid-column:3/-1;font:13px/1.5 var(--font-mono);text-align:right;overflow-wrap:anywhere}
+.cw-candidate>code:has(+button){grid-column:3}
 .cw-import-actions{padding-top:23px}
 .cw-import-actions label{font-size:13px;gap:7px;white-space:nowrap;color:var(--secondary);cursor:pointer}
 .cw-import-actions input{height:15px;width:15px}

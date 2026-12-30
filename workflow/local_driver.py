@@ -125,9 +125,16 @@ _CODEX_FAILURES = (
 )
 
 _ANTIGRAVITY_FAILURES = (
+    ((b"proxy authentication required", b"proxy authentication failed"),
+     "Antigravity 无法通过代理认证。请检查系统代理设置。"),
+    ((b"unknown flag", b"flag provided but not defined", b"unexpected argument",
+      b"flag needs an argument", b"unrecognized option"),
+     "Antigravity CLI 不支持当前参数。请更新后重新检测本机服务。"),
+    ((b"timed out", b"deadline exceeded", b"timeout"),
+     "Antigravity 请求超时。请检查网络和系统代理后重试。"),
     ((b"authentication required", b"not logged in", b"not signed in", b"please run agy login",
       b"unauthenticated", b"401 unauthorized"),
-     "Antigravity 登录已失效或未登录。请在终端运行 agy login 后重试。"),
+     "Antigravity 需要身份验证。请在终端运行 agy login --status，确认未登录后再运行 agy login。"),
     ((b"invalid model selection", b"not recognized as a known model", b"model_not_found",
       b"unsupported_model", b"model is not available"),
      "当前 Antigravity 账号无法使用此模型。请填写 default 或运行 agy models 核对模型标识。"),
@@ -138,10 +145,8 @@ _ANTIGRAVITY_FAILURES = (
     ((b"certificate", b"x509", b"unknown authority", b"tls"),
      "Antigravity 无法验证服务器证书。请检查系统时间、证书与代理设置。"),
     ((b"connection refused", b"connection reset", b"dial tcp", b"no such host",
-      b"proxy error", b"timed out", b"timeout", b"dns error", b"eof"),
+      b"proxy error", b"dns error", b"eof"),
      "Antigravity 网络连接中断。请检查网络和系统代理是否可用。"),
-    ((b"unknown flag", b"flag provided but not defined", b"unexpected argument"),
-     "Antigravity CLI 不支持当前参数。请更新后重新检测本机服务。"),
 )
 
 _NATIVE_FAILURE_CONFIG = {
@@ -154,8 +159,8 @@ _NATIVE_FAILURE_CONFIG = {
     "antigravity": {
         "table": _ANTIGRAVITY_FAILURES,
         "timeout_prefix": "Antigravity",
-        "timeout_hint": "请检查网络和 Antigravity 登录状态后重试。",
-        "exit_error": "Antigravity CLI 未正常退出。请运行 agy login 检查登录状态和模型设置。",
+        "timeout_hint": "请检查网络和系统代理后重试。",
+        "exit_error": "Antigravity CLI 未正常退出。请检查 CLI 版本和模型设置。",
     },
 }
 
@@ -178,19 +183,21 @@ def _diagnostics(stream, matches, table):
 def _native_failure(native, timeout, timed_out, output, diagnostics):
     cfg = _NATIVE_FAILURE_CONFIG[native]
     table = cfg["table"]
-    if not timed_out and native == "antigravity" and output:
-        source = output
-        try:
-            envelope = _json_object(output.decode("utf-8-sig").strip())
-            if isinstance(envelope.get("error"), str):
-                source = envelope["error"].encode("utf-8")
-        except (ValueError, UnicodeDecodeError):
-            pass
-        _match_diagnostics(source, diagnostics, table)
     if timed_out:
-        reason = table[min(diagnostics)][1] if diagnostics else cfg["timeout_hint"]
+        # agy may log transient auth failures while refreshing its session.
+        # A watchdog kill gives us no terminal authentication result.
+        reason = table[min(diagnostics)][1] if native == "codex" and diagnostics else cfg["timeout_hint"]
         return ProviderError(f"{cfg['timeout_prefix']} 在 {timeout:g} 秒内未完成请求，已超时。{reason}",
                              reason="transport_unknown")
+    if native == "antigravity" and output:
+        try:
+            envelope = _json_object(output.decode("utf-8-sig").strip())
+        except ValueError:
+            _match_diagnostics(output, diagnostics, table)
+        else:
+            # Prefer the CLI's final error over earlier stderr progress.
+            if isinstance(envelope.get("error"), str) and envelope["error"]:
+                return _antigravity_failure(envelope)
     if diagnostics:
         return ProviderError(table[min(diagnostics)][1])
     return ProviderError(cfg["exit_error"])
@@ -339,8 +346,10 @@ def _check_output(value):
 
 def _answer(raw, *, native=False):
     text = raw.decode("utf-8-sig").strip()
-    if native and text.startswith(("```json\n", "```\n")) and text.endswith("```"):
-        text = text.split("\n", 1)[1][:-3].strip()
+    if native and text.endswith("```"):
+        fence = re.match(r"^```(?:json)?[ \t]*\r?\n", text, flags=re.IGNORECASE)
+        if fence:
+            text = text[fence.end():-3].strip()
     try:
         result = _json_object(text)
     except ValueError:
@@ -359,15 +368,19 @@ def _answer(raw, *, native=False):
     return result
 
 
+def _antigravity_failure(envelope):
+    matches = set()
+    err = envelope.get("error")
+    if isinstance(err, str):
+        _match_diagnostics(err.encode("utf-8"), matches, _ANTIGRAVITY_FAILURES)
+    return ProviderError(_ANTIGRAVITY_FAILURES[min(matches)][1] if matches else
+                         _NATIVE_FAILURE_CONFIG["antigravity"]["exit_error"])
+
+
 def _antigravity_answer(raw):
     envelope = _json_object(raw.decode("utf-8-sig").strip())
-    if envelope.get("status") != "SUCCESS":
-        matches = set()
-        err = envelope.get("error")
-        if isinstance(err, str) and err:
-            _match_diagnostics(err.encode("utf-8"), matches, _ANTIGRAVITY_FAILURES)
-        raise ProviderError(_ANTIGRAVITY_FAILURES[min(matches)][1] if matches else
-                            _NATIVE_FAILURE_CONFIG["antigravity"]["exit_error"])
+    if envelope.get("status") != "SUCCESS" or envelope.get("error"):
+        raise _antigravity_failure(envelope)
     structured = envelope.get("structured_output")
     if isinstance(structured, dict):
         return _answer(json.dumps(structured, ensure_ascii=False, allow_nan=False).encode("utf-8"), native=True)
@@ -431,7 +444,7 @@ class LocalDriver:
                 except ValueError as error:
                     raise ProviderError(str(error)) from None
             timeout = 150 if project or with_references else self.timeout
-            if native == "codex" and payload.get("kind") == "conversation":
+            if native in ("codex", "antigravity") and payload.get("kind") == "conversation":
                 # Product routing returns the full design brief, catalogue and criteria.
                 timeout = max(timeout, 180)
             if options and project:

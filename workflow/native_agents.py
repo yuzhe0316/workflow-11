@@ -211,9 +211,14 @@ def validate_model(driver, model):
         raise ValueError("原生 CLI 模型请填 default 或模型标识，不能包含空格、选项或命令。")
 
 
-def _codex_proxy():
+def antigravity_home():
+    """Parent of antigravity-cli, resolved before the child gets its temporary home."""
+    return Path.home() / ".gemini"
+
+
+def _windows_proxy(*hosts):
     # Older CLI transports may only check HTTPS_PROXY. Pass a local Windows
-    # proxy only when ChatGPT uses it. Never inherit credentials or remote URLs.
+    # proxy only for services that use it. Never inherit credentials or remote URLs.
     if os.name != "nt":
         return {}
     from urllib import request
@@ -221,7 +226,7 @@ def _codex_proxy():
 
     try:
         raw = request.getproxies_registry().get("https", "")
-        if not raw or request.proxy_bypass_registry("chatgpt.com"):
+        if not raw or any(request.proxy_bypass_registry(host) for host in hosts):
             return {}
         proxy = urlsplit(raw)
         if (proxy.scheme != "http" or proxy.hostname not in ("127.0.0.1", "localhost", "::1")
@@ -232,6 +237,10 @@ def _codex_proxy():
         return {"HTTPS_PROXY": f"http://{host}:{proxy.port}", "NO_PROXY": "localhost,127.0.0.1,::1"}
     except (OSError, ValueError, AttributeError, re.error):
         return {}
+
+
+def _codex_proxy():
+    return _windows_proxy("chatgpt.com")
 
 
 def prepare(agent, model, folder, *, reasoning="", permission="structured"):
@@ -256,6 +265,17 @@ def prepare(agent, model, folder, *, reasoning="", permission="structured"):
         return ["--no-tools", "--no-extensions", "--no-session", "--no-context-files",
                 *args, "-p"], {"PI_CODING_AGENT_DIR": profile}
     if agent == "antigravity":
+        # agy 1.6.4 on Windows resolves the cached login via USERPROFILE even
+        # when GEMINI_HOME is set. Keep cwd, temp, app data and other CLIs isolated.
+        profile_key = "USERPROFILE" if os.name == "nt" else "HOME"
+        env = {
+            profile_key: str(antigravity_home().parent),
+            "AGY_CLI_NONINTERACTIVE_HEADLESS": "1",
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+            **_windows_proxy("oauth2.googleapis.com", "cloudcode-pa.googleapis.com",
+                             "daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com",
+                             "businessaicode.googleapis.com"),
+        }
         settings = Path(folder) / "agy-settings.json"
         settings.write_text(json.dumps({
             "agentMode": "",
@@ -266,8 +286,9 @@ def prepare(agent, model, folder, *, reasoning="", permission="structured"):
                          "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
             },
         }), encoding="utf-8")
+        # A prompt passed to --print supersedes stdin. Keep the task off argv.
         return ["--no-server", "--disable-slash-commands", "--settings", str(settings),
-                "--output-format", "json", *args], {}
+                "--input-format", "text", "--output-format", "json", *args], env
     if agent not in ("claude", "gemini"):
         raise ProviderError("此 CLI 仅支持在终端中手动使用。")
     setting = f"HELIU_{agent.upper()}_API_KEY"
