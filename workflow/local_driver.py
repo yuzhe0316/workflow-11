@@ -429,15 +429,16 @@ class LocalDriver:
         example = OUTPUT_EXAMPLES.get(payload.get("kind"))
         if example:
             task["example"] = example
+        native = allowed.get("native")
         content = (json.dumps(task, ensure_ascii=False, allow_nan=False) + "\n").encode()
         with_references = payload.get("kind") == "conversation" and (payload.get("references") or options.get("images"))
-        limit = 2_097_152 if options and project else 128000 if project else 196_608 if with_references else MAX_INPUT_BYTES
+        large_native = bool(options) or native == "antigravity"
+        limit = 2_097_152 if large_native and project else 128000 if project else 196_608 if with_references else MAX_INPUT_BYTES
         if len(content) > limit:
             raise ProviderError("本机适配器输入过大，请缩短任务。")
         if not _SLOTS.acquire(timeout=3):
             raise ProviderError("本机适配器已达到并发上限，请稍后重试。")
         try:
-            native = allowed.get("native")
             if native:
                 try:
                     validate_model(self.driver, model)
@@ -447,8 +448,8 @@ class LocalDriver:
             if native in ("codex", "antigravity") and payload.get("kind") == "conversation":
                 # Product routing returns the full design brief, catalogue and criteria.
                 timeout = max(timeout, 180)
-            if options and project:
-                timeout = 300 if options["permission"] == "structured" else 900
+            if large_native and project:
+                timeout = 300 if not options or options["permission"] == "structured" else 900
             return _request_attempt("cli", lambda: self._dispatch(allowed["argv"], content, timeout, native, model, options))
         finally:
             _SLOTS.release()

@@ -37,7 +37,7 @@ def unchanged(previous, variant, architecture):
     original = previous.get("architecture") or {}
     # User commitments can change even when a trusted renderer produces identical bytes.
     if any(original.get(k) != architecture.get(k)
-           for k in ("kind", "domain", "data", "roles", "operations", "acceptance","finance_login")):
+           for k in ("kind", "domain", "data", "roles", "operations", "acceptance","finance_login","finance_tier")):
         return False
     from .split import sources
     candidate = dict(previous, architecture=architecture)
@@ -125,6 +125,10 @@ def plan(state, files):
     changes = [label for key,label in labels.items() if features[key] != baseline["features"][key]]
     if state["architecture"].get("ui_refresh"):
         changes.append("重新检索 Taste Mode，切换至" + features["ui_design"]["name"])
+    if state["architecture"].get("finance_tier") == "v4":
+        changes.append("升级业务闭环：发票防重、撤回重提、批量原子审批与对账导出")
+    elif state["architecture"].get("finance_tier") == "v5":
+        changes.append("升级财务治理：四角色大额二级复核、预算预警调剂与交叉对账报表")
     if not changed and not removed:
         changes = ["业务源码未变化，仅重新验收"]
     elif not changes:

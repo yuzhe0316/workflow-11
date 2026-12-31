@@ -1,0 +1,28 @@
+/* V4 lifecycle controls: invoice badges, withdraw/resubmit, atomic batch bar, CSV export. */
+.withdrawn { background:#edf0f5; color:#526177; }
+.toolBtn { font-size:13px; min-height:34px; padding:0 12px; color:#2b3d59; }
+.batchBar {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:10px 14px; margin-bottom:12px; border-radius:10px;
+  background:var(--soft); border:1px solid color-mix(in srgb,var(--blue) 22%,var(--line));
+  font-size:13px; font-weight:550; color:var(--ink);
+}
+.batchActions { display:flex; align-items:center; gap:8px; }
+.batchActions button { min-height:32px; font-size:13px; padding:0 12px; }
+.checkBox { width:16px; height:16px; accent-color:var(--blue); cursor:pointer; vertical-align:middle; }
+.checkCell { text-align:center; padding-inline:4px; }
+.financeLedger :is(td,th):nth-child(1) { width:36px; text-align:center; padding-inline:4px; }
+.financeLedger :is(td,th):nth-child(2) { width:10%; }
+.financeLedger :is(td,th):nth-child(3) { width:10%; }
+.financeLedger :is(td,th):nth-child(4) { width:22%; }
+.financeLedger :is(td,th):nth-child(5) { width:7%; }
+.financeLedger :is(td,th):nth-child(8) { width:12%; text-align:right; font-weight:600; padding-right:16px; }
+.financeLedger :is(td,th):last-child { width:6%; }
+.titleCell { display:flex; align-items:center; gap:6px; min-width:0; }
+.titleCell > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.invTag,.revTag {
+  flex:none; font-size:11px; line-height:1.4; padding:1px 6px; border-radius:4px;
+  font-family:Consolas,"SFMono-Regular",monospace;
+}
+.invTag { background:#f1f4fa; color:#4f5f78; border:1px solid #dfe5f0; }
+.revTag { background:var(--soft); color:var(--blue); font-weight:600; }

@@ -35,6 +35,7 @@ exchange 的 architecture.catalog 格式为 {"title":"闲置市集","categories"
 campus_expense 支持前后端分离的经费报销、预算审批与统计。新建时由合流检索 Taste Mode 公开目录并冻结界面规格。
 可以增加独立教学登录页面，提供两名模拟教师和一名模拟财务，支持示例口令、登录失败反馈、刷新保留会话与退出。
 只有用户要求增加登录或前版已启用时才启用，保持 campus_expense 与 shared。教学账号不连接真实账户，不支持注册与找回密码。
+在已启用教学登录的校园财务项目上，支持继续迭代：V4 增加发票号防重校验、教师撤回待审与修改重提、财务多选批量原子审批、角色隔离且防公式注入的 CSV 对账导出；V5 进一步增加第四角色财务复核主管（director）、万元以上大额报销二级复核、学院预算预警与调剂中心（含已批支出底线保护）以及学院×费用类别交叉对账矩阵与汇总 CSV 导出。
 registry 用于单类记录的台账管理，可交付带页面的管理系统或只提供业务接口。按实际需求选择记录名称、
 分类选项、状态选项和一个可相加的非负整数及单位。管理员可增改删，只读角色可查，含版本冲突保护、分类汇总和审计。
 registry 必须给 architecture.catalog，格式示例（请按实际业务调整，不可把设备换个标题当图书系统）：
@@ -111,6 +112,16 @@ def route(proposal, request, *, required, message=None, previous=None):
                             for part in re.split(r"[，,。；;\n]", text))
             if requested or prior.get("finance_login"):
                 memo.update(finance_login=True, ui_catalog="taste-mode")
+            v5_req = any(re.search(r"二级复核|二级审批|复核主管|大额复核|预算调剂|预算预警|交叉对账|对账报表|\bV5\b", part, re.I)
+                         and not re.search(r"无需|不要|不需要|不做|不含|不涉及|暂不|取消|去掉", part)
+                         for part in re.split(r"[，,。；;\n]", text))
+            v4_req = any(re.search(r"撤回|重提|重新提交|发票号|发票查重|发票防重|批量审批|对账导出|CSV\s*导出|\bV4\b", part, re.I)
+                         and not re.search(r"无需|不要|不需要|不做|不含|不涉及|暂不|取消|去掉", part)
+                         for part in re.split(r"[，,。；;\n]", text))
+            if v5_req or prior.get("finance_tier") == "v5":
+                memo.update(finance_login=True, finance_tier="v5", ui_catalog="taste-mode")
+            elif v4_req or prior.get("finance_tier") == "v4":
+                memo.update(finance_login=True, finance_tier="v4", ui_catalog="taste-mode")
             # Only the new user message can reopen a frozen design. A change
             # of colour alone must keep the original layout and references.
             if (kind == "split_web" and (previous or {}).get("variant") == "finance"

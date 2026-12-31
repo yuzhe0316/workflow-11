@@ -1,0 +1,62 @@
+/* V5 governance workspace: L2 large-claim tags, budget alert center & cross-tab reconciliation matrix. */
+.review_l2 { background:#ece9fe; color:#5b21b6; }
+#badgeL2 { margin-left:auto; padding:0 7px; background:#3b2d69; color:#ddd6fe; border-radius:5px; font-size:12px; font-weight:600; }
+.l2Tag {
+  flex:none; font-size:11px; line-height:1.4; padding:1px 6px; border-radius:4px;
+  background:#f3e8ff; color:#6d28d9; font-weight:600;
+}
+.trackWarn span { background:#d97706!important; }
+.trackDanger span { background:#dc2626!important; }
+
+/* Budget Management view */
+#budgets,#reports { display:grid; gap:var(--gap); }
+.alertStrip,.kpiStrip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--gap); }
+.kpiStrip { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.alertChip,.kpiBox {
+  background:white; border:1px solid var(--line); border-radius:13px; padding:16px 18px;
+  display:flex; flex-direction:column; gap:4px; box-shadow:0 2px 4px #13234605;
+}
+.alertChip span,.kpiBox span { font-size:12px; color:var(--muted); font-weight:500; }
+.alertChip strong,.kpiBox strong { font-size:22px; font-weight:650; letter-spacing:-.02em; }
+.alertChip small,.kpiBox small { font-size:12px; color:var(--muted); }
+.alertWarn { border-left:4px solid #d97706; }
+.alertDanger { border-left:4px solid #dc2626; }
+.alertInfo { border-left:4px solid var(--blue); }
+
+.budgetGrid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--gap); }
+.deptCard { padding:18px var(--inset); display:grid; gap:14px; }
+.deptCard.level-warn { border-top:3px solid #d97706; }
+.deptCard.level-danger { border-top:3px solid #dc2626; }
+.deptCard.level-normal { border-top:3px solid #109c91; }
+.deptHead { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.deptHead h3 { margin:0; font-size:16px; font-weight:650; display:inline; margin-right:8px; }
+.alertBadge { font-size:11px; padding:2px 8px; border-radius:12px; font-weight:600; }
+.badge-normal { background:#e2f7f0; color:#087c63; }
+.badge-warn { background:#fef3c7; color:#b45309; }
+.badge-danger { background:#fee2e2; color:#b91c1c; }
+.deptNums { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.deptNums small { display:block; font-size:11px; color:var(--muted); }
+.deptNums strong { font-size:14px; font-weight:650; }
+.deptBar { display:flex; align-items:center; gap:10px; font-size:12px; font-weight:600; }
+.deptFoot { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); padding-top:8px; border-top:1px solid #edf1f6; }
+.deptFoot b { color:var(--ink); font-weight:600; }
+.adjustLog :is(td,th):nth-child(3),.adjustLog :is(td,th):nth-child(4),.adjustLog :is(td,th):nth-child(5) { text-align:right; font-weight:600; }
+.deltaPlus { color:#087c63; }
+.deltaMinus { color:#bd3547; }
+
+/* Cross-Tab Reconciliation Report */
+.matrixCard .panelHead #exportSummaryCsv { margin-left:auto; }
+.matrixTable th,.matrixTable td { text-align:right; padding:0 10px; }
+.matrixTable :is(th,td):first-child { text-align:left; width:12%; font-weight:600; }
+.matrixTable .totalCol { font-weight:650; color:var(--ink); background:#f9fafc; }
+.matrixTable .grandRow td { font-weight:700; background:var(--soft); color:var(--ink); border-top:2px solid var(--line); }
+.cellBtn {
+  border:0; background:transparent; padding:4px 6px; min-height:28px; width:100%;
+  justify-content:flex-end; font-size:13px; border-radius:6px;
+}
+.cellBtn:hover:not(:disabled) { background:var(--soft); color:var(--blue); }
+
+@media (max-width:1280px) {
+  .budgetGrid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .kpiStrip { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}

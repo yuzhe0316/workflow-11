@@ -90,12 +90,18 @@ def sources(state):
     if theme not in profile.PALETTE or not re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9]{2,6}", brand):
         raise ValueError("产品展示配置无效")
     files = {name: path.read_text(encoding="utf8") for name, path in profile.FILES.items()}
-    if spec.get("finance_revision") in (2, 3):
-        folder = finance.ROOT / "workflow" / ("finance_login" if spec["finance_revision"] == 3 else "finance_v2")
+    rev = spec.get("finance_revision")
+    if rev in (2, 3, 4, 5):
+        folder_map = {2: "finance_v2", 3: "finance_login", 4: "finance_v4", 5: "finance_v5"}
+        folder = finance.ROOT / "workflow" / folder_map[rev]
         for name in ("frontend/index.html","frontend/app.js","backend/checks.py","backend/server.py"):
             files[name] = (folder / Path(name).name).read_text(encoding="utf8")
-        if spec["finance_revision"] == 3:
-            files["frontend/style.css"] += "\n" + (folder / "login.css").read_text(encoding="utf8")
+        if rev >= 3:
+            files["frontend/style.css"] += "\n" + (finance.ROOT / "workflow" / "finance_login" / "login.css").read_text(encoding="utf8")
+        if rev >= 4:
+            files["frontend/style.css"] += "\n" + (finance.ROOT / "workflow" / "finance_v4" / "v4.css").read_text(encoding="utf8")
+        if rev >= 5:
+            files["frontend/style.css"] += "\n" + (finance.ROOT / "workflow" / "finance_v5" / "v5.css").read_text(encoding="utf8")
     files["frontend/index.html"] = files["frontend/index.html"].replace(profile.BRAND, brand)
     files["frontend/style.css"] = files["frontend/style.css"].replace("--blue:#235cf2;", "--blue:" + profile.PALETTE[theme] + ";")
     if ui:
@@ -103,7 +109,7 @@ def sources(state):
     return delivery_store.bind(state, files)
 
 
-def contract(profile, login=False, refresh=False):
+def contract(profile, login=False, refresh=False, revision=None):
     rules = [dict(id=f"R{i}", title=t, acceptance=a, priority="P0", api_assertions=api, browser_assertions=ui)
             for i, ((t, a), (api, ui)) in enumerate(zip(profile.REQUIREMENTS, profile.TESTS, strict=True), 1)]
     if login and profile is finance:
@@ -113,6 +119,32 @@ def contract(profile, login=False, refresh=False):
             browser_assertions=rules[0]["browser_assertions"]+["登录会话","双教师切换"])
         rules[2].update(acceptance="沿用六学院数据和已冻结的品牌、工作台布局及主色。"+rules[2]["acceptance"],
                         browser_assertions=rules[2]["browser_assertions"]+["前端规格","累计下钻","教师下钻"])
+    if profile is finance and revision in (4, 5):
+        rules[0].update(
+            acceptance=rules[0]["acceptance"]+"支持选填发票号码防重校验、费用说明，以及待审撤回与驳回/撤回后修改重提（保留原单号并递增修订版次）。",
+            api_assertions=rules[0]["api_assertions"]+["test_withdraw_and_resubmit","test_invoice_duplicate_guard"],
+            browser_assertions=rules[0]["browser_assertions"]+["发票防重","撤回重提"])
+        rules[1].update(
+            acceptance=rules[1]["acceptance"]+"支持财务多选批量原子审批（单事务校验预算，超额整批回滚）及撤回与审批并发互斥。",
+            api_assertions=rules[1]["api_assertions"]+["test_batch_decision_atomic","test_withdraw_vs_approve_race"],
+            browser_assertions=rules[1]["browser_assertions"]+["批量审批"])
+        rules[2].update(
+            acceptance=rules[2]["acceptance"]+"支持角色隔离且防公式注入的 UTF-8 CSV 对账导出。",
+            api_assertions=rules[2]["api_assertions"]+["test_csv_export_isolation"],
+            browser_assertions=rules[2]["browser_assertions"]+["对账导出"])
+    if profile is finance and revision == 5:
+        rules[0].update(title="四角色教学登录与教师报销",
+            acceptance=rules[0]["acceptance"]+"新增第四角色财务复核主管（director），严格隔离申报、初审、终审与预算调剂权限。",
+            api_assertions=rules[0]["api_assertions"]+["test_director_role_separation"],
+            browser_assertions=rules[0]["browser_assertions"]+["主管权限"])
+        rules[1].update(
+            acceptance=rules[1]["acceptance"]+"单笔满 10,000 元的大额报销实行财务初审（转待终审、不扣预算）+ 主管终审两级复核，并提供学院预算预警与带已批底线保护的预算调剂。",
+            api_assertions=rules[1]["api_assertions"]+["test_two_tier_large_claim","test_budget_adjustment_and_floor"],
+            browser_assertions=rules[1]["browser_assertions"]+["二级复核","预算调剂"])
+        rules[2].update(
+            acceptance=rules[2]["acceptance"]+"提供学院×费用类别交叉对账矩阵下钻与全校汇总 CSV 导出。",
+            api_assertions=rules[2]["api_assertions"]+["test_reconciliation_summary_export"],
+            browser_assertions=rules[2]["browser_assertions"]+["交叉对账"])
     if refresh and profile is finance:
         rules[2].update(acceptance="保留品牌和六学院数据，从 Taste Mode 重选布局，核对本版冻结主色、导航、指标和截图。"+profile.REQUIREMENTS[2][1],
                         browser_assertions=rules[2]["browser_assertions"]+["界面改版"])
@@ -132,7 +164,7 @@ def contract(profile, login=False, refresh=False):
     return rules
 
 
-def assertions(profile, result, browser, login=False, refresh=False):
+def assertions(profile, result, browser, login=False, refresh=False, revision=None):
     names = result.get("checks", [])
     minimum = (4 if getattr(profile, "api_only", False) else 16) if browser else (8 if profile is finance else 11)
     if browser and profile is finance:
@@ -166,7 +198,7 @@ def assertions(profile, result, browser, login=False, refresh=False):
         if Counter(name.partition(" · ")[0] for name in names) != expected:
             raise ValueError("交易检查的实际覆盖范围与冻结规则不符。")
     proof = {}
-    for rule in contract(profile, login, refresh):
+    for rule in contract(profile, login, refresh, revision):
         targets = rule.get("http_assertions", rule["browser_assertions"]) if browser else rule["api_assertions"]
         evidence = []
         for target in targets:
@@ -283,8 +315,12 @@ def capture_evidence(state, report, engine=None):
         appointment_proof.capture(report, engine, state)
     if (spec.get("ui_design") or {}).get("edition") == "workspace-2":
         expected = {"workspace": "财务工作台"}
-        if spec.get("finance_revision") == 3:
+        rev = spec.get("finance_revision")
+        if rev in (3, 4, 5):
             expected["sign-in"] = "教学登录页"
+        if rev == 5:
+            expected["budgets"] = "预算预警与调剂"
+            expected["reports"] = "交叉对账报表"
         record_images(report, expected, engine, state)
 
 
@@ -301,9 +337,10 @@ def check_project(state, solution, browser=False, *, engine=None):
         if browser:
             capture_evidence(state, report, engine)
         check_design(state, report, browser)
+        rev = state["spec"].get("finance_revision")
         return dict(report, source_hash=signature(files), spec_hash=state["spec_hash"],
-                    evidence_by_id=assertions(profile, report, browser, state["spec"].get("finance_revision")==3,
-                                              (state.get("architecture") or {}).get("ui_refresh")))
+                    evidence_by_id=assertions(profile, report, browser, rev in (3, 4, 5),
+                                              (state.get("architecture") or {}).get("ui_refresh"), rev))
 
 
 def check_design(state, report, browser):
@@ -389,15 +426,16 @@ def _check_evidence(state, profile, files):
     if update and (state.get("component_update") != dict(update, status="assembled")
                    or tests.get("coding") != state["component_update"]):
         raise ValueError("组件装配记录与本版计划不一致，停止验收。")
-    login = state["spec"].get("finance_revision")==3
+    rev = state["spec"].get("finance_revision")
+    login = rev in (3, 4, 5)
     refresh = (state.get("architecture") or {}).get("ui_refresh")
-    if state["spec"]["requirements"] != contract(profile, login, refresh):
+    if state["spec"]["requirements"] != contract(profile, login, refresh, rev):
         raise ValueError("验收标准有变化，请重新冻结规格并复测。")
     for stage in ("api", "e2e"):
         result = tests[stage]
         check_design(state, result, stage=="e2e")
         if (result.get("source_hash") != expected or result.get("spec_hash") != state["spec_hash"]
-                or result.get("evidence_by_id") != assertions(profile, result, stage == "e2e", login, refresh)):
+                or result.get("evidence_by_id") != assertions(profile, result, stage == "e2e", login, refresh, rev)):
             raise ValueError("验收证据与当前源码或契约不一致。")
 
 
@@ -511,8 +549,10 @@ def run_node(engine, state, stage):
     online = bool(state.get("service_id") or proposal)
     api_only = state["variant"] == "rest"
     login = profile is finance and proposal.get("finance_login") is True
+    tier = proposal.get("finance_tier") if profile is finance else None
+    rev = 5 if tier == "v5" else 4 if tier == "v4" else (3 if login else None)
     refresh = profile is finance and proposal.get("ui_refresh")
-    reqs = contract(profile, login and stage != "meeting", refresh)
+    reqs = contract(profile, login and stage != "meeting", refresh, rev if stage != "meeting" else None)
     if stage == "intake" and profile is finance and online:
         state["experience"] = experience.select(engine, state)
     if stage not in ("intake", "meeting", "spec"):
@@ -535,8 +575,13 @@ def run_node(engine, state, stage):
                 payload["verification_plan"] = appointment_proof.plan(proposal)
                 payload["verification_plan"]["R2"] += appointment_proof.CONFIRMATION
             if login and stage=="meeting" and role=="product":
-                payload["requirements"] = contract(profile, True, refresh)
-                payload["identity_scope"] = "R1 教学登录会话验收，R3 绑定本版工作台与六学院数据，按全部验收项依次映射。"
+                payload["requirements"] = contract(profile, True, refresh, rev)
+                if rev == 5:
+                    payload["identity_scope"] = "R1 四角色教学登录与权限隔离，R2 大额二级复核与预算调剂底线保护，R3 绑定本版工作台与交叉对账导出，按全部验收项依次映射。"
+                elif rev == 4:
+                    payload["identity_scope"] = "R1 教学登录、发票防重与撤回重提，R2 批量原子审批与并发互斥，R3 绑定本版工作台与角色隔离 CSV 导出，按全部验收项依次映射。"
+                else:
+                    payload["identity_scope"] = "R1 教学登录会话验收，R3 绑定本版工作台与六学院数据，按全部验收项依次映射。"
             if stage == "coding" and state["spec"].get("component_plan"):
                 payload["project_files"] = component_update.assigned_files(api_only, role, payload["project_files"])
             prompt = ("你负责" + label + "。应按用户需求和冻结验收项设计。交付范围严格遵照 scope。"
@@ -696,11 +741,26 @@ def run_node(engine, state, stage):
         if state["meeting"].get("ui_design"):
             state["spec"]["ui_design"] = state["meeting"]["ui_design"]
             if profile is finance:
-                state["spec"]["finance_revision"] = 3 if login else 2
+                fin_rev = rev if rev in (4, 5) else (3 if login else 2)
+                state["spec"]["finance_revision"] = fin_rev
                 state["spec"]["identity_checks"] = ["test_two_teacher_isolation", "双教师切换"]
                 if login:
                     state["spec"]["identity_checks"] += ["test_login_and_logout", "登录会话"]
                     state["spec"]["api"] = profile.API + ["POST /api/login", "GET /api/session", "POST /api/logout"]
+                if fin_rev >= 4:
+                    state["spec"]["api"] += [
+                        "POST /api/claims/{id}/withdraw",
+                        "POST /api/claims/{id}/resubmit",
+                        "POST /api/claims/batch-decision",
+                        "GET /api/export/claims.csv",
+                    ]
+                if fin_rev == 5:
+                    state["spec"]["identity_checks"] += ["test_director_role_separation", "主管权限"]
+                    state["spec"]["api"] += [
+                        "POST /api/claims/{id}/final-decision",
+                        "POST /api/budgets/adjust",
+                        "GET /api/export/summary.csv",
+                    ]
         if "reference_links" in state["meeting"]:
             state["spec"]["reference_links"] = state["meeting"]["reference_links"]
             research.check_links(state)
@@ -835,9 +895,20 @@ def deliver(engine, state, solution, reqs, save):
     guide = delivery_store.guide(state, profile.GUIDE)
     if appointment_proof.precise(state):
         guide = guide.replace("预约只能在使用日期之前取消。", "预约时段开始前可取消，按本机时间判断。")
-    if state["spec"].get("finance_revision") == 3:
+    fin_rev = state["spec"].get("finance_revision")
+    if fin_rev in (3, 4, 5):
         guide += ("\n## 教学登录\n\n在登录页点选示例账号后登录。教师提交报销，退出后选择财务账号审批。"
                   "本机教学密码公开，切勿输入真实凭据。刷新保留会话，退出后不可读业务数据。\n")
+    if fin_rev in (4, 5):
+        guide += ("\n## V4 业务闭环增强\n\n报销单支持选填发票号码（系统级在途/已批唯一防重校验，驳回或撤回后自动释放）与费用说明；"
+                  "教师可撤回待审单，并对已驳回或已撤回单据保留原单号修改重提（自动递增修订版次 V2/V3）；"
+                  "财务可在台账页勾选多笔待审单执行单事务批量通过或驳回（任一学院超额整批回滚）；"
+                  "台账支持按角色权限隔离并带公式注入防护的 UTF-8 CSV 对账导出。\n")
+    if fin_rev == 5:
+        guide += ("\n## V5 财务治理升级\n\n新增第四角色「财务复核主管（director / lead-01）」："
+                  "单笔 ≥ ¥10,000.00 的大额报销经财务初审后转入「待终审（review_l2）」（不扣预算），由主管执行终审通过后方可扣减学院预算；"
+                  "新增「预算管理」工作区，自动按 75%/85% 阈值分级预警，支持主管在线追加/核减学院预算（严格拦截低于已批支出总额的核减）并记录调剂台账；"
+                  "新增「对账报表」工作区，展示六学院 × 六类费用交叉对账矩阵（点击单元格直达明细）并支持导出全校汇总对账表 CSV。\n")
     if (profile is finance or getattr(profile, "domain", "") == "exchange") and state.get("service_id") == "@codex":
         from .exchange import receipt
         record = receipt(engine, state, getattr(profile, "api_only", False))

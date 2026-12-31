@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN" data-finance-revision="4">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="查看学院预算、登记发票与撤回重提、批量审批并导出对账报表。">
+  <title>知衡 · 校园财务</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body class="signedOut">
+  <section id="login" aria-labelledby="loginTitle">
+    <div class="loginArt">
+      <div class="loginBrand">
+        <svg aria-hidden="true" width="34" height="34" viewBox="0 0 38 38" fill="none">
+          <rect width="38" height="38" fill="#fff" rx="11"/>
+          <path d="M7 13 19 7l12 6-12 6zM8 17v9l10 5v-9zM30 17v9l-10 5v-9z" fill="var(--blue)"/>
+        </svg>
+        知衡 <span>校园财务</span>
+      </div>
+      <svg viewBox="0 0 720 800" aria-hidden="true" preserveAspectRatio="xMidYMax slice" class="campusPrint">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1">
+            <stop stop-color="#111e39"/><stop offset="1" stop-color="var(--blue)"/>
+          </linearGradient>
+          <linearGradient id="light" x2="0.9" y2="1">
+            <stop stop-color="#f5ead9"/><stop offset="1" stop-color="#b0b9c9"/>
+          </linearGradient>
+          <g id="column">
+            <path fill="url(#light)" d="M-16 0h32v8H10l3 145h3v7h-32v-7h3L-10 8h-6z"/>
+            <path fill="#657392" d="M-16 4h32v4H10l1 42-21-16V8h-6zm16 0h10l3 149H1z"/>
+            <path fill="#37496f" d="M-10 8h20v5h-20zM-13 150h26v3h-26z"/>
+          </g>
+          <pattern id="window" width="39" height="57" patternUnits="userSpaceOnUse">
+            <rect width="39" height="57" fill="#1a3259"/>
+            <path fill="#8495ab" d="M4 4h22v38H4z"/><path fill="#183259" d="M4 4h22v6H4zM13 8h2v36h-2zM4 22h22v2H4z"/>
+          </pattern>
+          <g id="tree">
+            <path d="M0 0Q-9-55-2-112M0-40l32-49M-4-65l-23-40" fill="none" stroke="#112344" stroke-width="7"/>
+            <path fill="#13294f" d="M-36-54q-41-9-19-53-8-30 15-37 10-54 57-45 29 5 31 46 28 7 25 34 15 38-19 47Q12-41-36-54"/>
+          </g>
+        </defs>
+        <path fill="url(#sky)" d="M0 0h720v800H0z"/>
+        <circle cx="494" cy="330" r="160" fill="#ffdfac"/>
+        <path d="m172 277q10 0 15 7 4-7 14-7m-77 41q14-3 23 6 3-7 18-10m27-8q7-3 16 5 5-6 14-5" fill="none" stroke="#eee0cd" stroke-width="2"/>
+        <path fill="#8a9db5" d="M0 446q100-49 180 0t195-21 131-16 214-13v239H0z"/>
+        <path fill="#304875" d="M0 483q102-56 222-4 118-100 234-31t264-11v222H0z"/>
+        <path fill="#abbad1" d="M0 492h720v159H0z"/>
+        <path fill="url(#window)" d="M0 504h720v149H0z"/>
+        <path fill="#122440" d="M193 462h334v186H193z"/>
+        <path fill="#485f86" d="M211 470h298v126z"/>
+        <path fill="#b18966" d="M320 573h80v74h-80z"/>
+        <path fill="#142847" d="M328 583h64v64h-64z"/>
+        <path fill="#fdd694" d="M332 586h26v59h-26zM362 586h26v59h-26z"/>
+        <path fill="#90a1be" d="M166 446h388v40H166z"/>
+        <path fill="#f7ecd9" d="M160 444h400v7H160zM158 478h404v5H158zM143 446l217-116 217 116z"/>
+        <path fill="#40577f" d="M173 439l187-100 187 100z"/>
+        <path fill="#a7b4c9" d="M195 439l165-87 165 87z"/>
+        <circle cx="360" cy="402" r="24" fill="#223a62" stroke="#f7ead8" stroke-width="3"/>
+        <path d="M360 385v17l12 6" stroke="#ffebc7" stroke-width="3" fill="none"/>
+        <use href="#column" x="193" y="483"/><use href="#column" x="238" y="483"/>
+        <use href="#column" x="283" y="483"/><use href="#column" x="327" y="483"/>
+        <use href="#column" x="393" y="483"/><use href="#column" x="437" y="483"/>
+        <use href="#column" x="482" y="483"/><use href="#column" x="527" y="483"/>
+        <path fill="#101f3b" d="M0 642h720v158H0z"/>
+        <path fill="#aab4c9" d="M164 643h392v7H164zM150 656h420v7H150zM136 669h448v7H136zM122 682h476v7H122z"/>
+        <path fill="#334871" d="M164 689h392l164 111H0z"/>
+        <path fill="#7284a3" d="M248 689h224l-8 111H142z"/>
+        <use href="#tree" transform="translate(116 657) scale(.85)"/><use href="#tree" transform="translate(28 677) scale(1.4)"/>
+        <use href="#tree" transform="translate(620 666) scale(.8)"/><use href="#tree" transform="translate(698 678) scale(1.48)"/>
+        <path fill="#101f3b" d="M0 704l415 54-262-7 45 16L0 773zM720 704l-435 81 245-11-143 26h333z"/>
+      </svg>
+    </div>
+    <div class="loginArea">
+      <form id="loginForm" novalidate autocomplete="off">
+        <h1 id="loginTitle">登录财务工作台</h1>
+        <p>仅限本机教学，请勿输入真实账号或密码。</p>
+        <label for="username">教学账号</label>
+        <input id="username" spellcheck="false" autocapitalize="none" maxlength="48" placeholder="请输入示例账号" required>
+        <label for="password">密码</label>
+        <input id="password" type="password" autocomplete="off" maxlength="64" required placeholder="请输入示例密码">
+        <div role="alert" id="loginError"></div>
+        <button class="primary" id="loginSubmit" disabled>登录<i data-icon="arrow"></i></button>
+        <div class="sampleTitle">示例账号<span>点击一行即可填入</span></div>
+        <div id="samples">
+          <button class="sampleAccount" type="button" data-account="teacher"><b>教师 · 沈予安</b><code>teacher</code><code>teach-01</code><i data-icon="right"></i></button>
+          <button class="sampleAccount" type="button" data-account="teacher2"><b>教师 · 唐文嘉</b><code>teacher2</code><code>teach-02</code><i data-icon="right"></i></button>
+          <button class="sampleAccount" type="button" data-account="finance"><b>财务审批员</b><code>finance</code><code>audit-01</code><i data-icon="right"></i></button>
+        </div>
+      </form>
+    </div>
+  </section>
+  <a class="skip" href="#main">跳至工作区</a>
+  <aside>
+    <div class="brand">
+      <svg aria-hidden="true" width="38" height="38" viewBox="0 0 38 38" fill="none">
+        <rect width="38" height="38" fill="#245CF4" rx="11"/>
+        <path d="M7 13 19 7l12 6-12 6z" fill="#fff"/>
+        <path d="M8 17v9l10 5v-9z" fill="#BBCFFF"/>
+        <path d="m30 17-10 5v9l10-5z" fill="#fff"/>
+      </svg>
+      <strong>知衡</strong><span>校园财务</span>
+    </div>
+    <nav aria-label="校园财务">
+      <small>工作台</small>
+      <button id="navOverview" data-view="overview" aria-current="page"><i data-icon="grid"></i>财务概览</button>
+      <button id="navLedger" data-view="ledger"><i data-icon="book"></i>报销台账</button>
+      <button id="navAudit" data-view="audit"><i data-icon="history"></i>审计记录</button>
+      <small>快捷查看</small>
+      <button data-pending><i data-icon="clock"></i>待审批<span id="badge"></span></button>
+      <button id="navBudget"><i data-icon="building"></i>学院预算</button>
+    </nav>
+    <div class="campus">
+      <svg viewBox="0 0 208 106" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0 88h208M22 84h164M40 81h128M51 78h106M42 43h124l-1 4H43zM48 42l56-28 56 28M59 42l45-22 45 22M46 49h116M50 52h108M54 76V53m9 23V53m11 23V53m9 23V53m17 23V53m8 23V53m17 23V53m9 23V53m11 23V53m9 23V53"/>
+        <path d="M7 59h44M0 56h49M161 56h47m-52 3h45M0 81h44m120 0h44M12 79V63h7v16m9 0V63h7v16m138 0V63h7v16m9 0V63h7v16M97 32h14m-7-6v12M21 94h40m7 0h13m44 0h64"/>
+      </svg>
+      <span>校园财务管理系统</span>
+    </div>
+  </aside>
+  <header>
+    <div class="crumb"><i data-icon="school"></i>财务工作台<i data-icon="right"></i><b id="location">财务概览</b></div>
+    <div class="date"><i data-icon="calendar"></i>2026 年 12 月 18 日</div>
+    <div class="role"><span class="avatar" id="avatar">教</span>
+      <select id="role" hidden disabled aria-label="当前教学身份">
+        <option value="teacher" data-name="沈予安">教师 · 沈予安</option>
+        <option value="teacher2" data-name="唐文嘉">教师 · 唐文嘉</option>
+        <option value="finance">财务审批员</option>
+      </select>
+      <b id="identity"></b>
+    </div>
+    <button id="logout">退出登录</button>
+  </header>
+  <main id="main" tabindex="-1">
+    <div class="pageHead">
+      <h1 id="heading">财务概览</h1>
+      <div id="filters">
+        <label class="field"><i data-icon="building"></i><select id="departmentFilter" aria-label="筛选学院"></select><i data-icon="down"></i></label>
+        <label class="field"><i data-icon="calendar"></i><select id="monthFilter" aria-label="筛选月份"></select><i data-icon="down"></i></label>
+        <label class="field"><select id="categoryFilter" aria-label="筛选费用类型"></select><i data-icon="down"></i></label>
+        <button id="resetFilters" class="icon" aria-label="重置筛选" title="重置筛选"><i data-icon="reset"></i></button>
+      </div>
+      <button id="newClaim" class="primary" disabled><i data-icon="plus"></i>新增报销</button>
+      <button id="reviewQueue" class="primary" data-pending hidden><i data-icon="check"></i>审批队列</button>
+    </div>
+    <div id="loading" role="status">正在读取财务数据…</div>
+    <div id="issue" role="alert" hidden><span id="error"></span><button id="reload" class="plain">重新读取</button></div>
+    <section id="overview" hidden>
+      <div id="metrics"></div>
+      <div class="dashboard">
+        <article class="trend">
+          <div class="panelHead">
+            <h2>支出趋势</h2><span class="meta" id="trendScope"></span>
+            <div class="switcher">
+              <button data-mode="monthly" aria-pressed="true">按月</button><button data-mode="cumulative" aria-pressed="false">累计</button>
+            </div>
+          </div>
+          <div id="trendChart"></div>
+        </article>
+        <article>
+          <div class="panelHead"><h2>支出构成</h2><span class="meta" id="categoryScope"></span></div>
+          <div id="categoryChart"></div>
+        </article>
+        <article>
+          <div class="panelHead">
+            <h2>学院预算执行</h2><span class="meta">2026 全年</span>
+            <span class="note">单位 · 元</span>
+          </div>
+          <div id="budgetRows"></div>
+        </article>
+        <article>
+          <div class="panelHead"><h2 id="queueTitle">我的待审</h2><span class="meta" id="queueCount"></span><button data-pending class="link">查看全部<i data-icon="right"></i></button></div>
+          <div id="queue"></div>
+        </article>
+      </div>
+    </section>
+    <section id="ledger" hidden>
+      <article>
+        <div class="panelHead ledgerHead">
+          <label class="search"><i data-icon="search"></i><input type="search" id="search" placeholder="单号、发票号、事由或申请人" aria-label="搜索报销"></label>
+          <label class="field">
+            <select id="statusFilter" aria-label="筛选状态">
+              <option value="">全部状态</option><option value="pending">待审批</option>
+              <option value="approved">已通过</option><option value="rejected">已驳回</option>
+              <option value="withdrawn">已撤回</option>
+            </select><i data-icon="down"></i>
+          </label>
+          <button id="exportCsv" type="button" class="toolBtn"><i data-icon="download"></i>导出对账 CSV</button>
+          <div id="ledgerCount"></div>
+        </div>
+        <div id="batchBar" class="batchBar" hidden>
+          <span id="batchSummary">已选 0 笔</span>
+          <div class="batchActions">
+            <button id="batchClear" type="button" class="plain">取消选择</button>
+            <button id="batchReject" type="button" class="reject">批量驳回</button>
+            <button id="batchApprove" type="button" class="primary"><i data-icon="check"></i>批量通过</button>
+          </div>
+        </div>
+        <div id="entries"></div>
+      </article>
+    </section>
+    <section id="audit" hidden>
+      <article>
+        <div class="panelHead"><h2>报销操作记录</h2><span class="meta" id="auditCount"></span></div>
+        <div id="events"></div>
+      </article>
+    </section>
+  </main>
+  <dialog id="createDialog" aria-labelledby="createTitle">
+    <form id="claimForm" novalidate>
+      <div class="panelHead"><h2 id="createTitle">新增报销</h2><button class="plain" type="button" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+      <div class="formBody">
+        <label>报销事由<input id="title" required maxlength="100" placeholder="填写费用用途，例如实验室耗材采购"></label>
+        <div class="fields">
+          <label>所属学院<select id="department" required></select></label>
+          <label>申请人 · 模拟教师<input id="applicant" readonly></label>
+        </div>
+        <div class="fields">
+          <label>费用类型<select id="category" required></select></label>
+          <label>报销金额（元）<input id="amount" required inputmode="decimal" placeholder="0.00" maxlength="16"></label>
+        </div>
+        <div class="fields">
+          <label>发票号码（选填，防重校验）<input id="invoiceNo" maxlength="32" spellcheck="false" placeholder="例如 FP-2026-8801"></label>
+          <label>费用说明（选填）<input id="notes" maxlength="300" placeholder="补充项目编号或明细摘要"></label>
+        </div>
+        <div class="budgetHint" id="budgetHint"></div>
+        <div role="alert" id="formError" class="inlineError"></div>
+      </div>
+      <div class="actions"><button type="button" data-close>取消</button><button class="primary" id="submitClaim">提交报销</button></div>
+    </form>
+  </dialog>
+  <dialog id="detailDialog" aria-labelledby="detailTitle">
+    <div class="panelHead"><h2 id="detailTitle">报销详情</h2><span id="detailId" class="meta"></span><button id="closeDetail" class="plain" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+    <div class="formBody">
+      <div id="claimDetails"></div>
+      <label id="reasonLabel">审批意见<textarea id="reason" rows="3" maxlength="200" placeholder="驳回或撤回时可填写说明"></textarea></label>
+      <div role="alert" id="decisionError" class="inlineError"></div>
+    </div>
+    <div class="actions" id="decisionActions">
+      <button class="reject" id="withdrawBtn" type="button" hidden>撤回申请</button>
+      <button class="primary" id="resubmitBtn" type="button" hidden>修改重提</button>
+      <button class="reject" id="reject" type="button">驳回</button>
+      <button class="primary" id="approve" type="button"><i data-icon="check"></i>批准报销</button>
+    </div>
+  </dialog>
+  <dialog id="batchDialog" aria-labelledby="batchDialogTitle">
+    <form id="batchForm" novalidate>
+      <div class="panelHead"><h2 id="batchDialogTitle">批量审批确认</h2><button class="plain" type="button" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+      <div class="formBody">
+        <div id="batchDialogHint" class="budgetHint"></div>
+        <label id="batchReasonLabel">批量驳回原因<textarea id="batchReason" rows="3" maxlength="200" placeholder="请填写统一驳回说明"></textarea></label>
+        <div role="alert" id="batchError" class="inlineError"></div>
+      </div>
+      <div class="actions"><button type="button" data-close>取消</button><button class="primary" id="confirmBatch">确认执行</button></div>
+    </form>
+  </dialog>
+  <div id="tip" hidden></div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

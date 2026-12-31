@@ -42,14 +42,29 @@ def run_script(script, target):
             env["NODE_PATH"] = os.environ["NODE_PATH"]
         if os.environ.get("HELIU_BROWSER") == "chromium":
             env["HELIU_BROWSER"] = "chromium"
+        bundled = base / "dist" / "Heliu-win32-x64" / "Heliu.exe"
+        bundled_mods = base / "dist" / "Heliu-win32-x64" / "resources" / "app" / "backend" / "scripts" / "node_modules"
+        if bundled.is_file() and bundled_mods.is_dir() and (
+                not exe or os.environ.get("HELIU_USE_BUNDLED_NODE") == "1"):
+            exe = bundled
+            env["ELECTRON_RUN_AS_NODE"] = "1"
+            env.setdefault("NODE_PATH", str(bundled_mods))
     if not exe:
         raise ValueError("请使用新版桌面应用，或为源码环境安装 Node 和 Playwright。")
     try:
         result = subprocess.run([str(exe), str(base / "scripts" / script), str(target)],
-                                env=env, cwd=base, timeout=180, capture_output=True,
+                                env=env, cwd=base, timeout=240, capture_output=True,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if b"Playwright requires Node.js" in result.stderr or b"Playwright requires Node.js" in result.stdout:
-            raise RuntimeError("当前 Node.js 版本过低。请用合流桌面版内置环境，或在源码环境切换到受支持的 Node.js。")
+            bundled = base / "dist" / "Heliu-win32-x64" / "Heliu.exe"
+            bundled_mods = base / "dist" / "Heliu-win32-x64" / "resources" / "app" / "backend" / "scripts" / "node_modules"
+            if bundled.is_file() and bundled_mods.is_dir() and Path(exe) != bundled:
+                env2 = dict(env, ELECTRON_RUN_AS_NODE="1", NODE_PATH=str(bundled_mods))
+                result = subprocess.run([str(bundled), str(base / "scripts" / script), str(target)],
+                                        env=env2, cwd=base, timeout=240, capture_output=True,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                raise RuntimeError("当前 Node.js 版本过低。请用合流桌面版内置环境，或在源码环境切换到受支持的 Node.js。")
         report = json.loads(result.stdout.decode("utf8"))
         if script in ("verify_finance_ui.cjs", "verify_resource_ui.cjs", "verify_registry_ui.cjs", "verify_exchange_ui.cjs") and result.returncode == 1 and isinstance(report, dict) and report.get("error"):
             return {"passed": False, "error": str(report["error"])[:160]}
