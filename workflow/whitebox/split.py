@@ -659,6 +659,7 @@ def run_node(engine, state, stage):
                            "[[\"R1\"],[\"R2\",\"R3\"]]，无法覆盖填空数组，禁止虚报）。"
                            + design_notes, extra)
         product = advisors[0] if advisors else {}
+        state.pop("coverage_audit", None)
         state["brand"] = proposal.get("brand") or parent.get("brand") or product.get("brand", profile.BRAND)
         theme = proposal.get("theme") or parent.get("theme")
         if theme:

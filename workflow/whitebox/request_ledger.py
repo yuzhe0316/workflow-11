@@ -52,9 +52,13 @@ def _stop_reason(limit, used, limits, counts, tokens, costs, seconds):
     return ""
 
 
-def _pending():
-    return ProviderError("模型请求中断或超时，可能已计费。请先核对回执并确认，再继续运行。",
-                         reason="receipt_pending")
+def _pending(request_ids=None):
+    ids = [str(rid) for rid in (request_ids or []) if rid]
+    suffix = f" 待核对请求编号：{'、'.join(ids[:6])}。" if ids else ""
+    return ProviderError(
+        f"模型请求中断或超时，可能已计费。{suffix}请先核对回执并确认，再继续运行。",
+        reason="receipt_pending",
+    )
 
 
 class Ledger:
@@ -119,6 +123,65 @@ class Ledger:
                 SELECT family FROM request_families WHERE run_id=?)""",
                          (limit, json.dumps(_limits(limits)), run_id))
 
+    def ensure_family(self, run_id, parent_id=None, limit=50, limits=None):
+        """Ensure a run (and optional parent version) share one durable family budget record."""
+        clean_limits = json.dumps(_limits(limits))
+        with self.store._write_connection() as conn:
+            if parent_id:
+                parent_scope = self._scope(conn, parent_id)
+                if parent_scope:
+                    family, cap, lim_json = parent_scope
+                else:
+                    family, cap, lim_json = parent_id, limit, clean_limits
+                    conn.execute(
+                        "INSERT OR IGNORE INTO request_families(run_id,family,cap,limits) VALUES(?,?,?,?)",
+                        (parent_id, family, cap, lim_json),
+                    )
+                conn.execute(
+                    "INSERT OR IGNORE INTO request_families(run_id,family,cap,limits) VALUES(?,?,?,?)",
+                    (run_id, family, cap, lim_json),
+                )
+            else:
+                conn.execute(
+                    "INSERT OR IGNORE INTO request_families(run_id,family,cap,limits) VALUES(?,?,?,?)",
+                    (run_id, run_id, limit, clean_limits),
+                )
+
+    def pending_details(self, run_id):
+        """Return durable list of unsettled/pending request records with exact request IDs (B05)."""
+        with self.store._connection() as conn:
+            return self._pending_rows(conn, run_id)
+
+    @staticmethod
+    def _pending_rows(conn, run_id):
+        rows = conn.execute(
+            """SELECT id,run_id,node_id,role,agent_id,channel,state,started_at
+               FROM model_requests
+               WHERE (run_id=? OR run_id IN (
+                   SELECT run_id FROM request_families
+                   WHERE family=(SELECT family FROM request_families WHERE run_id=?)
+               )) AND state IN ('started','pending')
+               ORDER BY started_at, rowid""",
+            (run_id, run_id),
+        ).fetchall()
+        with _lock:
+            active = set(_active)
+        out = []
+        for rid, owner, node, role, agent, channel, state, started in rows:
+            if state == "started" and rid in active:
+                continue
+            out.append({
+                "id": rid,
+                "run_id": owner,
+                "node_id": node,
+                "role": role,
+                "agent_id": agent,
+                "channel": channel,
+                "state": "pending",
+                "started_at": started,
+            })
+        return out
+
     @staticmethod
     def _scope(conn, run_id):
         return conn.execute("SELECT family,cap,limits FROM request_families WHERE run_id=?", (run_id,)).fetchone()
@@ -152,9 +215,11 @@ class Ledger:
             if scope:
                 limit, limits = scope[1], json.loads(scope[2])
             wait_for = None
-            for _, node, seat, live in self._unsettled(conn, run_id):
-                if not live:
-                    raise _pending()
+            unsettled = self._unsettled(conn, run_id)
+            dead_ids = [item_id for item_id, _, _, live in unsettled if not live]
+            if dead_ids:
+                raise _pending(dead_ids)
+            for _, node, seat, live in unsettled:
                 if (node, seat) == (node_id, role):
                     raise ProviderError("该角色的模型请求尚在执行，请等待返回后再试。", reason="receipt_pending")
                 if limits:
@@ -200,13 +265,13 @@ class Ledger:
             except ProviderError as error:
                 if error.reason == "transport_unknown":
                     self._finish(rid, "pending")
-                    raise _pending() from None
+                    raise _pending([rid]) from None
                 self._finish(rid, "failed", error.usage, error.status)
                 raise
             except Exception:
                 # No definitive provider response. Never replay automatically.
                 self._finish(rid, "pending")
-                raise _pending() from None
+                raise _pending([rid]) from None
             self._finish(rid, "succeeded", result.get("usage"))
             return result
         except sqlite3.Error:
@@ -253,12 +318,18 @@ class Ledger:
         now = utcnow()
         # The family shares its budget. Agent IDs, however, restart at AG-01 in each version.
         active_requests = []
+        pending_requests = []
         for rid, channel, state, total, cost, started, finished, owner, agent, node in rows:
             if state == "started":
                 state = "in_flight" if rid in active else "pending"
+            if state == "pending":
+                pending_requests.append(dict(
+                    id=rid, run_id=owner, node_id=node, role="",
+                    agent_id=agent, channel=channel, started_at=started, state="pending",
+                ))
             if owner == run_id and agent and node:
                 if state == "in_flight":
-                    active_requests.append(dict(agent_id=agent, channel=channel, started_at=started))
+                    active_requests.append(dict(id=rid, agent_id=agent, channel=channel, started_at=started))
                 if receipts is not None:
                     receipts.append(dict(agent_id=agent, node_id=node, channel=channel, state=state,
                                          started_at=started, finished_at=finished, tokens=total))
@@ -276,9 +347,23 @@ class Ledger:
             except (TypeError, ValueError):
                 # An interrupted attempt has no reliable end timestamp.
                 pass
+        if pending_requests:
+            # Attach exact role info from DB for B05 reconciliation display
+            role_rows = {
+                r[0]: r[1]
+                for r in conn.execute(
+                    "SELECT id, role FROM model_requests WHERE id IN (%s)"
+                    % ",".join("?" * len(pending_requests)),
+                    [p["id"] for p in pending_requests],
+                ).fetchall()
+            }
+            for item in pending_requests:
+                item["role"] = role_rows.get(item["id"], "")
         reason = _stop_reason(limit, used, limits, counts, tokens, estimates, seconds)
         return dict(limit=limit, shared=bool(scope), used=used, remaining=max(0, limit - used), **counts, limits=limits,
-                    active_requests=active_requests, stop_reason=reason, elapsed_seconds=float(sum(seconds)), seconds_unknown=used - len(seconds),
+                    active_requests=active_requests, pending_requests=pending_requests,
+                    pending_request_ids=[p["id"] for p in pending_requests],
+                    stop_reason=reason, elapsed_seconds=float(sum(seconds)), seconds_unknown=used - len(seconds),
                     known_tokens=sum(tokens) if tokens else None, tokens_unknown=used - len(tokens),
                     estimated_cost_usd=float(sum(estimates)) if estimates else None,
                     cost_unknown=used - len(estimates))

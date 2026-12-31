@@ -52,7 +52,14 @@ def refresh(engine, state, *, receipts=None):
         return
     state.pop("pause", None)
     if budget["pending"]:
-        state["pause"] = dict(reason="receipt_pending", message="有请求未收到回执，可能已经计费。请先核对服务商记录。")
+        pending_ids = list(budget.get("pending_request_ids") or [])
+        id_text = f"（待核对编号：{'、'.join(pending_ids[:6])}）" if pending_ids else ""
+        state["pause"] = dict(
+            reason="receipt_pending",
+            message=f"有请求未收到回执{id_text}，可能已经计费。请先核对服务商记录，禁止自动重发。",
+            pending_request_ids=pending_ids,
+            pending_requests=list(budget.get("pending_requests") or []),
+        )
     elif state.get("budget_blocked") and budget.get("stop_reason") and not (
             state["status"]=="ready" and state.get("stage")=="release" and state["variant"] in SPLIT
             and (state.get("review") or {}).get("verdict")=="pass"):
@@ -178,15 +185,44 @@ def recover(engine):
     """Called once after obtaining the workspace lease, never during a live request."""
     from .nodes import WORKFLOW_ID
     for state in engine.store.list_runs():
-        if state.get("flow") != WORKFLOW_ID or state.get("status") != "running":
+        if state.get("flow") != WORKFLOW_ID:
+            continue
+        pending = engine.ledger.pending_details(state["id"])
+        if state.get("status") != "running":
+            if pending and state.get("status") in ("failed", "ready"):
+                refresh(engine, state)
             continue
         node = engine._node(state, state["stage"])
+        completed_roles = [
+            row.get("role")
+            for row in state.get("agent_runs", [])
+            if row.get("node") == node["id"] and row.get("status") == "completed" and row.get("role")
+        ]
         # A crash between gate.checked and node.completed must not skip a human gate.
-        reason = "上次执行中断。已保留返回结果，核对后可从当前节点继续。"
+        # Keep completed agent_runs intact so already-finished roles are reused and never re-dispatched.
+        if pending:
+            pending_ids = [item["id"] for item in pending]
+            reason = (
+                f"上次执行中断，存在未结算请求（{'、'.join(pending_ids[:6])}）。"
+                "已保留已完成角色成果，请先核对回执再继续，禁止自动重发。"
+            )
+        else:
+            reason = "上次执行中断。已保留已完成角色返回结果，核对后可从当前节点继续。"
         for row in state["agent_runs"]:
             if row.get("status") == "running":
                 row.update(status="failed", finished_at=utcnow(), summary=reason)
         node.update(status="failed", error=reason, finished_at=utcnow())
         node.setdefault("proof", {}).update(passed=False, reason=reason)
         state.update(status="failed", error=reason)
-        engine._append(state, "node.failed", reason, {"node_id": node["id"], "reason": reason})
+        refresh(engine, state)
+        engine._append(
+            state,
+            "node.failed",
+            reason,
+            {
+                "node_id": node["id"],
+                "reason": reason,
+                "retained_roles": sorted(set(completed_roles)),
+                "pending_request_ids": [item["id"] for item in pending],
+            },
+        )

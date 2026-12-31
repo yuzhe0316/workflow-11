@@ -125,6 +125,9 @@ def build(args):
     if args.no_zip:
         return
     version = json.loads((ROOT / "desktop/package.json").read_text(encoding="utf-8"))["version"]
+    from workflow.release_info import build_metadata, render_download_guide, validate_release_tag
+    if args.release_tag:
+        validate_release_tag(version, args.release_tag)
     archive = DIST / f"Heliu-{version}-win32-x64.zip"
     with zipfile.ZipFile(electron) as js, zipfile.ZipFile(python) as py:
         expected.update(PRODUCT / entry.filename for entry in js.infolist() if not entry.is_dir()
@@ -147,6 +150,9 @@ def build(args):
         raise ValueError(f"Missing release file {next(iter(expected)).name}")
     temporary.replace(archive)
     print("Portable ZIP", archive, archive.stat().st_size)
+    meta = build_metadata(ROOT, declared_tag=args.release_tag)
+    (DIST / "release-manifest.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    (DIST / "DOWNLOAD.md").write_text(render_download_guide(meta), encoding="utf-8")
 
 
 if __name__ == "__main__":
@@ -155,4 +161,5 @@ if __name__ == "__main__":
     cli.add_argument("--python-zip", type=Path)
     cli.add_argument("--runtime", action="store_true", help="Refresh the embedded runtimes")
     cli.add_argument("--no-zip", action="store_true", help="Build only the application folder")
+    cli.add_argument("--release-tag", type=str, help="Declared release tag; blocks if older than package version")
     build(cli.parse_args())

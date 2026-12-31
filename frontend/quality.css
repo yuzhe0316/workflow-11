@@ -155,3 +155,18 @@
 .version-detail code{font-size:12px;color:var(--secondary)}
 .version-detail .version-note{font-size:12px;margin:25px 0 0;border-top:1px solid var(--divider);padding-top:12px}
 .version-detail .version-notice{color:var(--focus-ink)}
+
+.qa-trace-chain{list-style:none;margin:0 0 16px;padding:12px 14px;background:var(--paper);border-radius:8px;display:grid;gap:8px}
+.qa-chain-step{display:grid;grid-template-columns:22px 86px 1fr auto;align-items:baseline;gap:10px;font-size:13px;line-height:1.55;padding:6px 0;border-bottom:1px solid var(--divider)}
+.qa-chain-step:last-child{border-bottom:0;padding-bottom:0}
+.qa-chain-num{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;font-size:11px;font-weight:600;background:var(--selected);color:var(--black)}
+.qa-chain-step.missing .qa-chain-num{background:#fdecea;color:var(--error-ink)}
+.qa-chain-step.missing>div{color:var(--error-ink)}
+.qa-gap-list{list-style:none;margin:0 0 14px;padding:0}
+.qa-gap-item{border-top:1px solid var(--divider);padding:12px 0}
+.qa-gap-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
+.qa-gap-item p{margin:6px 0 0;font-size:12px;color:var(--caption);line-height:1.6}
+.qa-gap-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
+.qa-gap-badge.gap-impl{background:#fdecea;color:#b42318}
+.qa-gap-badge.gap-verif{background:#fef3c7;color:#92400e}
+.qa-gap-badge.gap-ambig{background:#ede9fe;color:#5b21b6}

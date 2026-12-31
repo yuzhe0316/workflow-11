@@ -318,8 +318,18 @@ def briefing(report):
             for r in report["sources"]]
 
 
+class CoverageGapError(ValueError):
+    """C02: Raised when WB02 expectation mapping leaves user statements uncovered."""
+
+    def __init__(self, message: str, audit: dict):
+        super().__init__(message)
+        self.audit = audit
+
+
 def validate_decisions(data, report, acceptance):
     """One decision per reference and one contract per user expectation, or pause."""
+    from .whitebox import traceability_view
+
     selected = data.get("decisions")
     keys = {r["id"] for r in report["sources"]}
     if not isinstance(selected, dict) or set(selected) != keys:
@@ -344,13 +354,37 @@ def validate_decisions(data, report, acceptance):
     trace = data.get("mapping")
     if not isinstance(trace, list) or len(trace) != len(acceptance):
         count = len(trace) if isinstance(trace, list) else 0
-        raise ValueError(f"用户预期存在未覆盖项。需要按原顺序关联 {len(acceptance)} 项，产品席返回 {count} 项。")
+        audit = traceability_view.analyze_requirement_coverage(
+            {"architecture": {"acceptance": acceptance}, "stage": "meeting"},
+            acceptance_override=acceptance,
+            mapping_override=trace if isinstance(trace, list) else [],
+        )
+        raise CoverageGapError(
+            f"用户预期存在未覆盖项。需要按原顺序关联 {len(acceptance)} 项，产品席返回 {count} 项。",
+            audit=audit,
+        )
     gaps = [f"第{i}项「{str(item)[:55]}」" for i, (item, row) in enumerate(zip(acceptance, trace), 1)
             if not isinstance(row, list) or not row or
             not all(isinstance(key, str) and re.fullmatch("R[1-4]", key) for key in row)]
     if gaps:
-        raise ValueError("用户预期存在未覆盖项。" + "、".join(gaps[:4]) +
-                         f"（共 {len(gaps)} 项）。需补齐实际验收依据并关联 R1–R4。")
+        sanitized_trace = [
+            row if (isinstance(row, list) and all(isinstance(k, str) and re.fullmatch("R[1-4]", k) for k in row)) else []
+            for row in trace
+        ]
+        audit = traceability_view.analyze_requirement_coverage(
+            {"architecture": {"acceptance": acceptance}, "stage": "meeting"},
+            acceptance_override=acceptance,
+            mapping_override=sanitized_trace,
+        )
+        details = [
+            f"第{u['index']}项「{u['statement'][:55]}」（{u['category_label']}）"
+            for u in audit.get("uncovered", [])[:4]
+        ]
+        raise CoverageGapError(
+            "用户预期存在未覆盖项。" + "、".join(details or gaps[:4]) +
+            f"（共 {len(gaps)} 项）。需补齐实际验收依据并关联 R1–R4。",
+            audit=audit,
+        )
     return dict(decisions=notes, reference_links=links, mapping=[dict(expectation=t, contracts=sorted(set(refs)))
                                              for t, refs in zip(acceptance, trace)])
 

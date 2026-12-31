@@ -24,6 +24,67 @@ export function checkpoint(run,busy,e) {
   </section>`;
 }
 
+function traceabilityPanel(run,e){
+  const trace=run.requirement_trace;
+  if(!trace||!(trace.requirements||[]).length)return '';
+  const summary=trace.summary||{};
+  const step=(num,label,ok,detail,missing)=>{
+    const cls=ok?'qa-chain-step ok':'qa-chain-step missing';
+    const text=ok?detail:(missing||'当前阶段尚未产出');
+    return `<li class="${cls}"><span class="qa-chain-num">${num}</span><b>${e(label)}</b><div>${e(text)}</div><span class="qa-tag ${ok?'completed':'failed'}">${ok?'已衔接':'缺失'}</span></li>`;
+  };
+  const row=r=>{
+    const c=r.chain||{};
+    const quotes=(c.user_quote?.quotes||[]).join('；');
+    const clause=[c.clause?.id,c.clause?.title,c.clause?.acceptance].filter(Boolean).join(' · ');
+    const tasks=(c.tasks?.items||[]).map(t=>`${t.id||''} ${t.title||''}`.trim()).join('；');
+    const sources=(c.sources?.items||[]).map(s=>`${s.path}${s.sha256?` (${s.sha256.slice(0,8)})`:''}`).join('；');
+    const tests=(c.tests?.items||[]).map(t=>t.assertions?`${t.node}: ${t.assertions.slice(0,3).join('、')}`:`${t.label||t.id||t.node} (${t.passed?'通过':'失败'})`).join('；');
+    const evList=(c.evidence?.items||[]).map(ev=>ev.label||ev.summary||ev.id).filter(Boolean);
+    const evText=evList.length?evList.join('；'):(c.evidence?.present?'已核验当前版本自动化测试证据':'');
+    const pkg=c.package?.present?`${c.package.filename} · SHA-256 ${String(c.package.sha256||'').slice(0,12)}${c.package.cold_start_passed?' · 冷启动通过':''}`:'';
+    const missingText=(r.missing_links||[]).length?`缺失：${r.missing_links.join('、')}`:'7 环已闭合';
+    return `<details class="qa-defect qa-trace-row" data-fold="trace-${e(r.id)}" ${r.complete?'':'open'}>
+      <summary><code>${e(r.id)}</code><b>${e(r.title||r.id)}</b>
+        <span class="qa-actors ${r.complete?'':'qa-alert'}">${e(missingText)}</span>
+        <span class="qa-tag ${r.complete?'completed':(r.status==='failed'?'failed':'running')}">${r.complete?'完整':(r.status==='failed'?'异常':'待补齐')}</span></summary>
+      <ol class="qa-trace-chain">
+        ${step(1,'用户原话',!!c.user_quote?.present,quotes,c.user_quote?.missing_reason)}
+        ${step(2,'冻结条款',!!c.clause?.present,clause,c.clause?.missing_reason)}
+        ${step(3,'任务',!!c.tasks?.present,tasks,c.tasks?.missing_reason)}
+        ${step(4,'源码',!!c.sources?.present,sources,c.sources?.missing_reason)}
+        ${step(5,'测试',!!(c.tests?.present&&c.tests?.passed),tests,c.tests?.missing_reason)}
+        ${step(6,'证据',!!c.evidence?.present,evText,c.evidence?.missing_reason)}
+        ${step(7,'最终包摘要',!!c.package?.present,pkg,c.package?.missing_reason)}
+      </ol>
+    </details>`;
+  };
+  return `<section class="qa-defects qa-trace" aria-label="逐条需求追踪">
+    <header><h2>逐条需求追踪</h2><span>${summary.complete||0} / ${summary.requirements||0} 条链路完整${summary.incomplete?` · ${summary.incomplete} 条存在缺失环节`:''}</span></header>
+    ${trace.requirements.map(row).join('')}
+  </section>`;
+}
+
+function coveragePanel(run,e){
+  const audit=run.coverage_audit;
+  if(!audit||!audit.total_statements)return '';
+  const counts=audit.counts||{};
+  const uncovered=audit.uncovered||[];
+  const badge=cat=>cat==='missing_implementation'?'gap-impl':cat==='missing_verification'?'gap-verif':'gap-ambig';
+  return `<section class="qa-defects qa-coverage" aria-label="遗漏需求核对">
+    <header><h2>遗漏需求核对</h2><span>${uncovered.length
+      ?`未覆盖 ${uncovered.length} / ${audit.total_statements} 条（缺少实现 ${counts.missing_implementation||0} · 缺少验证 ${counts.missing_verification||0} · 表述有歧义 ${counts.ambiguous_phrasing||0}）`
+      :`全部 ${audit.total_statements} 条用户需求已核对覆盖`}</span></header>
+    ${uncovered.length
+      ?`<ul class="qa-gap-list">${uncovered.map(item=>`<li class="qa-gap-item">
+          <div class="qa-gap-head"><span class="qa-gap-badge ${badge(item.category)}">${e(item.category_label)}</span>
+          <b>第 ${item.index} 条：「${e(item.statement)}」</b></div>
+          <p>${e(item.reason)}${item.suggestion?` 建议：${e(item.suggestion)}`:''}</p>
+        </li>`).join('')}</ul>`
+      :`<p>已逐条核对 ${audit.total_statements} 条用户需求原话，无遗漏或歧义阻塞项。</p>`}
+  </section>`;
+}
+
 function defectsPanel(run,e){
   const rows=run.defects||[];
   const remaining=rows.filter(r=>r.status!=='closed').length;
@@ -103,6 +164,8 @@ export function qualityPage(run,state,e){
         ${artifacts.length?`<button class="qa-files" data-wb-open-node="${e(active.id)}" data-wb-tab="artifacts">查看 ${artifacts.length} 份节点产物 ↗</button>`:''}
       </article>
     </div>
+    ${coveragePanel(run,e)}
+    ${traceabilityPanel(run,e)}
     ${defectsPanel(run,e)}
   </section>`;
 }

@@ -31,7 +31,7 @@ from ..engine import InvalidOutput, WorkflowError, required_text
 from ..provider import ProviderError, supports_web_generation
 from ..store import utcnow
 from ..architecture import GENERATED, SPLIT
-from . import content, handlers, nodes, quality, router, versions, experience
+from . import content, handlers, nodes, quality, router, versions, experience, traceability_view
 from .request_ledger import Ledger
 
 
@@ -262,6 +262,13 @@ class WhiteboxEngine:
             "pipeline": [node["title"] for node in nodes.NODES],
             "blocks": [block["label"] for block in nodes.BLOCKS],
         })
+        if variant in GENERATED:
+            self.ledger.ensure_family(
+                run_id,
+                parent_id=state.get("budget_parent"),
+                limit=state.get("request_limit", 50),
+                limits=state.get("limits"),
+            )
         if permission == "full":
             self.full_access.add(run_id)
         return self.get_run(run_id)
@@ -413,6 +420,9 @@ class WhiteboxEngine:
                     from . import node_outputs
                     state["node_handoffs"] = node_outputs.read(self, state)
         state["resolution"] = stability.resolution(state)
+        trace_view = traceability_view.build_requirement_trace(state)
+        state["requirement_trace"] = trace_view
+        state["coverage_audit"] = trace_view["coverage_audit"]
         state["digest"] = self._digest(state)
         state["events"] = self.store.events(run_id, through=state["version"])
         state["replay"] = at is not None
@@ -1310,6 +1320,8 @@ class WhiteboxEngine:
                           "_reason": error.reason, "_usage": error.usage or {}}
             except Exception as error:
                 output = {"summary": f"{type(error).__name__}: {error}", "error": str(error)}
+                if getattr(error, "audit", None):
+                    output["_coverage_audit"] = error.audit
             return output, time.perf_counter(), utcnow()
 
         def completed():
@@ -1351,6 +1363,8 @@ class WhiteboxEngine:
                 "artifacts": output.get("files") or output.get("artifacts") or [],
             }
             if failed:
+                if output.get("_coverage_audit"):
+                    state["coverage_audit"] = output["_coverage_audit"]
                 details["reason"] = output.get("error")
                 if output.get("_reason"):
                     details["failure_kind"] = output["_reason"]

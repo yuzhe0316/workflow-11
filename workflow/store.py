@@ -246,13 +246,15 @@ class RunStore:
         for attempt in range(6):
             conn = sqlite3.connect(self.path, timeout=10)
             try:
+                conn.execute("PRAGMA busy_timeout=10000")
                 conn.execute("PRAGMA foreign_keys=ON")
                 conn.execute("BEGIN IMMEDIATE")
             except sqlite3.OperationalError as exc:
                 conn.close()
-                if "readonly" not in str(exc).lower() or attempt == 5:
+                msg = str(exc).lower()
+                if ("readonly" not in msg and "locked" not in msg) or attempt == 5:
                     raise
-                time.sleep(0.01 * (attempt + 1))
+                time.sleep(0.015 * (attempt + 1))
                 continue
             try:
                 with conn:

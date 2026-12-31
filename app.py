@@ -221,6 +221,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return raw.strip()
         return DEFAULT_ACTOR
 
+    def _workspace_paths(self):
+        db_path = Path(self.server.engine.store.path).resolve()
+        data_dir = db_path.parent
+        portable_db = Path(os.environ.get("HELIU_PORTABLE_DB") or (ROOT / "Data" / "workflow.sqlite3"))
+        user_db = Path(os.environ.get("HELIU_USER_DB") or default_database())
+        choice_path = Path(os.environ.get("HELIU_WORKSPACE_CHOICE") or (user_db.parent.parent / "workspace-choice.json"))
+        backup_root = data_dir / "backups"
+        return db_path, data_dir, portable_db, user_db, choice_path, backup_root
+
     def _route(self, method, path, query):
         engine = self.server.engine
         if path.startswith('/api/showcase/'):
@@ -236,7 +245,19 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return self._kernel_route(method, path, query)
         workspace = self.server.workspace
         if method == "GET" and path in ("/api/health", "/api/info"):
-            info = {**self.server.info, "workspace": True, "offline": workspace.offline}
+            from workflow import release_info, workspace_guard
+            db_path, data_dir, portable_db, user_db, choice_path, _ = self._workspace_paths()
+            ws_status = workspace_guard.resolve_workspace(portable_db, user_db, choice_path)
+            ws_status["active_db"] = str(db_path)
+            ws_status["data_dir"] = str(data_dir)
+            info = {
+                **self.server.info,
+                "workspace": True,
+                "offline": workspace.offline,
+                "build": release_info.build_metadata(ROOT),
+                "workspace_status": ws_status,
+                "recovery": workspace_guard.read_crash_summary(data_dir),
+            }
             try:
                 info.update(provider="compatible" if workspace.hub.mode == "compatible" else self.server.info["provider"],
                             model_tiers=workspace.hub.model_tiers or self.server.info["model_tiers"],
@@ -244,6 +265,74 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             except (ValueError, ProviderError):
                 info.update(provider="unavailable", custom_ready=False)
             return 200, ({"status": "ok", **info} if path == "/api/health" else info)
+        if path == "/api/workspace/status" and method == "GET":
+            from workflow import workspace_guard
+            db_path, data_dir, portable_db, user_db, choice_path, _ = self._workspace_paths()
+            status_obj = workspace_guard.resolve_workspace(portable_db, user_db, choice_path)
+            status_obj["active_db"] = str(db_path)
+            status_obj["data_dir"] = str(data_dir)
+            return 200, status_obj
+        if path == "/api/workspace/select" and method == "POST":
+            from workflow import workspace_guard
+            db_path, _, portable_db, user_db, choice_path, _ = self._workspace_paths()
+            body = self._read_body()
+            selected = self._text(body, "selected", 500, required=True)
+            kind = self._text(body, "kind", 30) or "custom"
+            target = Path(selected).resolve()
+            allowed = {portable_db.resolve(), user_db.resolve(), db_path}
+            if target not in allowed and not target.is_file():
+                raise ApiError(400, "invalid_workspace", "所选工作区数据库不存在。")
+            saved = workspace_guard.save_workspace_choice(choice_path, target, kind=kind)
+            status_obj = workspace_guard.resolve_workspace(portable_db, user_db, choice_path)
+            status_obj["active_db"] = str(db_path)
+            status_obj["saved"] = saved
+            status_obj["restart_required"] = str(target).lower() != str(db_path).lower()
+            return 200, status_obj
+        if path == "/api/workspace/backups" and method == "GET":
+            from workflow import workspace_guard
+            _, _, _, _, _, backup_root = self._workspace_paths()
+            return 200, {"backups": workspace_guard.list_upgrade_backups(backup_root)}
+        if path == "/api/workspace/backup" and method == "POST":
+            from workflow import workspace_guard
+            _, data_dir, _, _, _, backup_root = self._workspace_paths()
+            body = self._read_body()
+            label = self._text(body, "label", 60) or "upgrade"
+            return 201, workspace_guard.create_upgrade_backup(data_dir, backup_root, label=label)
+        if path == "/api/workspace/restore" and method == "POST":
+            from workflow import workspace_guard
+            _, data_dir, _, _, _, backup_root = self._workspace_paths()
+            body = self._read_body()
+            raw_dir = self._text(body, "backup_dir", 500, required=True)
+            candidate = Path(raw_dir).resolve()
+            try:
+                candidate.relative_to(backup_root.resolve())
+            except ValueError:
+                raise ApiError(403, "invalid_backup_dir", "仅允许从本工作区备份目录中恢复。") from None
+            try:
+                return 200, workspace_guard.restore_upgrade_backup(candidate, data_dir)
+            except (ValueError, RuntimeError, OSError) as exc:
+                raise ApiError(400, "restore_failed", str(exc)) from None
+        if path == "/api/workspace/recovery" and method == "GET":
+            from workflow import workspace_guard
+            _, data_dir, _, _, _, _ = self._workspace_paths()
+            wb = self.server.whitebox
+            pending_runs = []
+            for item in wb.list_runs():
+                pending_list = wb.ledger.pending_details(item["id"])
+                if pending_list:
+                    pending_runs.append({
+                        "run_id": item["id"],
+                        "title": item.get("title"),
+                        "status": item.get("status"),
+                        "node": item.get("node"),
+                        "pending_request_ids": [p["id"] for p in pending_list],
+                        "pending_requests": pending_list,
+                    })
+            return 200, {
+                "last_crash": workspace_guard.read_crash_summary(data_dir),
+                "pending_runs": pending_runs,
+                "auto_redispatch": False,
+            }
         if path == "/api/settings/discovery" and method == "GET":
             if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
                 raise ApiError(403, "local_only", "请在合流工作台中检测本机服务。")
@@ -549,11 +638,35 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 content, filename = engine.package_bytes(run_id)
                 return 200, FileDownload(content, "application/zip", filename)
             if method == "GET" and action == "traceability":
+                from workflow.whitebox import traceability_view
                 snapshot = engine.get_run(run_id)
+                live = snapshot.get("requirement_trace") or traceability_view.build_requirement_trace(snapshot)
                 matrix = snapshot.get("traceability")
-                if not matrix:
-                    raise ApiError(409, "traceability_not_ready", "这条运行还没有生成追溯矩阵。")
-                return 200, matrix
+                if matrix:
+                    live_by_id = {row["id"]: row for row in live.get("requirements") or []}
+                    enriched_rows = []
+                    for row in matrix.get("requirements") or []:
+                        extra = live_by_id.get(row.get("id")) or {}
+                        enriched_rows.append({
+                            **row,
+                            "chain": extra.get("chain"),
+                            "missing_links": extra.get("missing_links", []),
+                            "complete": extra.get("complete", True),
+                        })
+                    return 200, {
+                        **matrix,
+                        "requirements": enriched_rows,
+                        "requirement_trace": live,
+                        "coverage_audit": live.get("coverage_audit"),
+                    }
+                return 200, {
+                    **live,
+                    "requirement_trace": live,
+                    "summary": {
+                        **(live.get("summary") or {}),
+                        "verified": (live.get("summary") or {}).get("complete", 0),
+                    },
+                }
             if method == "GET" and action == "receipt":
                 snapshot = engine.get_run(run_id)
                 checks = snapshot.get("checks") or []

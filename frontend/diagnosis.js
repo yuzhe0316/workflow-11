@@ -23,7 +23,12 @@ export function diagnosis(run, active) {
   if (node && (node.status !== active.status || node.attempt !== active.attempt)) return null;
   const pause = run.pause?.reason, budget = run.budget || {};
   if (pause === 'receipt_pending' || budget.pending > 0) {
-    return {title:'有请求尚未核对', guidance:'请求可能已计费。先核对服务商的调用记录，再确认回执，避免重复发送。'};
+    const ids = run.pause?.pending_request_ids || budget.pending_request_ids || [];
+    const tag = ids.length ? `待核对请求编号：${ids.slice(0, 6).join('、')}。` : '';
+    return {
+      title: '有请求尚未核对（已禁止自动重发）',
+      guidance: `${tag}请求可能已计费。请先核对服务商的调用记录，再点击「确认回执」继续，系统不会自动重发。`,
+    };
   }
   if (pause === 'budget_exhausted') return budgetAdvice(budget);
   if (run.status !== 'failed' || active.status !== 'failed') return null;
